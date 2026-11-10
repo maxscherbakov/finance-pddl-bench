@@ -2,7 +2,7 @@ import os
 import copy
 import random
 import re
-from pddl_expander import parse_pddl, unparse_pddl
+from pddl_parser import parse_pddl, unparse_pddl
 from downward_utils import run_fast_downward 
 
 # ==========================================
