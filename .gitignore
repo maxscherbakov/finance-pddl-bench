@@ -1,0 +1,9 @@
+.venv
+thematic-domains-pddl-main
+metric
+data
+output
+spec
+metrics
+downward
+__pycache__
