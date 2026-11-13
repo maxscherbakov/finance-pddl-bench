@@ -1,0 +1,287 @@
+{
+  "pack_id": "finance_banking_v1",
+  "version": "1.0.0",
+  "description": "Retail and corporate banking workflow vocabulary for PDDL benchmark grounding",
+
+  "base_types": {
+    "task": "workflow_step",
+    "phase": "workflow_stage",
+    "level": "capacity_tier",
+    "location": "branch_office",
+    "type_mode": "channel_type"
+  },
+
+  "base_predicates": {
+    "next_task": "next_step",
+    "task_completed": "step_completed",
+    "task_in_phase": "step_belongs_to_stage",
+    "phase_active": "stage_active",
+    "depends_on": "prerequisite_of",
+    "charge_level": "capacity_tier_available",
+    "next_level": "next_capacity_tier",
+    "max_level": "max_capacity_tier",
+    "at": "located_at",
+    "branch_at": "branch_location",
+    "is_main": "is_main_flow_step",
+    "requires_cycle": "requires_reprocessing_cycle",
+    "belongs_to_branch": "belongs_to_case_group"
+  },
+
+  "generated_predicates": {
+    "transition_mode": "transition_channel"
+  },
+
+  "base_actions": {
+    "execute_task": "process_standard_step",
+    "execute_worker_task": "process_operator_step",
+    "execute_main_and_reset": "process_main_flow_step_and_reset",
+    "recharge": "recharge_processing_capacity",
+    "move": "relocate_case"
+  },
+
+  "base_action_patterns": [
+    {
+      "pattern": "^advance_phase_(\\d+)_to_phase_(\\d+)$",
+      "template": "advance_to_{stage_1}",
+      "note": "the last capture group indexes stage_names"
+    },
+    {
+      "pattern": "^advance_([a-z]+)_to_([a-z]+)$",
+      "template": "advance_to_{stage_1}",
+      "note": "stage names are resolved through stage_aliases"
+    }
+  ],
+
+  "base_constants": {
+    "phase_1": "application_intake",
+    "phase_2": "underwriting_review",
+    "phase_3": "disbursement",
+    "p_planning": "application_intake",
+    "p_development": "underwriting_review",
+    "p_rollout": "disbursement"
+  },
+
+  "stage_names": ["application_intake", "underwriting_review", "disbursement"],
+  "stage_aliases": {
+    "planning": "application_intake",
+    "development": "underwriting_review",
+    "rollout": "disbursement"
+  },
+
+  "domain_names": {
+    "business-process": "retail_credit_workflow",
+    "producer_consumer": "credit_processing_workflow",
+    "linear-parallel": "parallel_credit_workflow",
+    "tree_traversal": "credit_case_tree_workflow"
+  },
+  "default_domain_name": "retail_credit_workflow",
+  "default_problem_name": "retail_credit_case_bundle",
+
+  "segment_lexicon": {
+    "task": "step",
+    "phase": "stage",
+    "branch": "case",
+    "worker": "operator",
+    "main": "main_flow",
+    "start": "start",
+    "end": "close",
+    "step": "step",
+    "level": "capacity_tier",
+    "location": "branch_office",
+    "management": "corporate_banking",
+    "it": "technology",
+    "marketing": "customer_outreach",
+    "hr": "workforce",
+    "finance": "treasury",
+    "legal": "legal_affairs",
+    "sales": "sales_finance",
+    "research": "research",
+    "engineering": "engineering",
+    "design": "product_design",
+    "compliance": "compliance",
+    "facilities": "facilities",
+    "logistics": "trade_logistics",
+    "operations": "banking_operations",
+    "procurement": "procurement",
+    "product": "product",
+    "qa": "quality_assurance",
+    "security": "security",
+    "strategy": "strategy",
+    "support": "client_support"
+  },
+
+  "case_step_verbs": {
+    "application_intake": [
+      "verify_income", "check_identity", "collect_documents",
+      "capture_application", "validate_contact_details", "assess_initial_risk",
+      "request_credit_bureau_report", "verify_employment", "confirm_residence",
+      "scan_identification", "check_sanctions_list", "record_consent",
+      "assign_relationship_manager", "classify_customer_segment", "validate_tax_id",
+      "capture_collateral_offer", "register_application", "schedule_advisor_call",
+      "verify_phone_number", "validate_email_address", "request_payslips",
+      "check_existing_customer", "record_marital_status", "capture_dependents",
+      "review_credit_goal", "verify_bank_account", "collect_signature_specimen",
+      "check_pep_status", "validate_beneficial_owner", "request_proof_of_address",
+      "assess_debt_to_income", "check_credit_history", "record_employment_type",
+      "verify_income_source", "validate_loan_purpose", "issue_application_reference",
+      "confirm_data_accuracy", "prepare_intake_summary", "open_case",
+      "route_to_underwriting"
+    ],
+    "underwriting_review": [
+      "score_credit", "assess_collateral", "run_aml_screening",
+      "evaluate_repayment_capacity", "review_bureau_report",
+      "calculate_debt_service_ratio", "verify_collateral_title", "appraise_property",
+      "check_loan_to_value", "review_financial_statements", "validate_cash_flow",
+      "assess_industry_risk", "run_fraud_detection", "review_guarantor_profile",
+      "verify_insurance_coverage", "evaluate_credit_limit", "check_policy_exceptions",
+      "request_additional_documents", "analyze_bank_statements",
+      "validate_collateral_insurance", "review_tax_returns",
+      "assess_business_viability", "run_stress_test", "calculate_risk_weight",
+      "prepare_credit_memo", "assign_risk_grade", "review_covenant_package",
+      "verify_ownership_structure", "check_sanctions_exposure",
+      "validate_source_of_funds", "review_legal_opinion", "check_regulatory_limits",
+      "confirm_pricing_model", "assess_concentration_risk", "evaluate_hedging_strategy",
+      "review_restructuring_history", "validate_loan_agreement",
+      "check_environmental_risk", "request_committee_approval",
+      "finalize_underwriting_decision"
+    ],
+    "disbursement": [
+      "approve_terms", "reserve_funds", "release_payment", "prepare_loan_agreement",
+      "obtain_customer_signature", "verify_signing_authority",
+      "register_security_interest", "book_loan_account", "confirm_disbursement_date",
+      "validate_settlement_account", "issue_payment_instruction",
+      "clear_disbursement_hold", "update_core_banking", "generate_repayment_schedule",
+      "send_customer_notice", "activate_credit_line", "record_collateral_pledge",
+      "reconcile_disbursement_entry", "confirm_fee_collection", "post_journal_entry",
+      "verify_limit_availability", "execute_wire_transfer", "release_escrow_amount",
+      "settle_third_party_fees", "notify_relationship_manager",
+      "archive_signed_documents", "update_regulatory_report",
+      "confirm_insurance_activation", "register_guarantee", "complete_kyc_refresh",
+      "apply_disbursement_fee", "validate_account_number",
+      "issue_drawdown_confirmation", "clear_compliance_hold",
+      "finalize_payment_batch", "update_credit_exposure", "close_disbursement_case",
+      "send_funding_confirmation", "record_disbursement_audit",
+      "complete_case_closure"
+    ],
+    "generic": [
+      "review", "validate", "confirm", "escalate", "process", "prepare", "check",
+      "approve", "record", "update", "verify", "register", "assess", "evaluate",
+      "reconcile", "authorize", "notify", "archive", "schedule", "assign",
+      "monitor", "resolve", "document", "classify", "prioritize", "investigate",
+      "certify", "reconcile_entry", "batch", "route", "track", "complete",
+      "open", "close", "submit", "accept", "reject", "defer", "rework", "audit"
+    ]
+  },
+
+  "type_taxonomy": {
+    "0": ["regulated_step"],
+    "1": ["standard_control_step", "enhanced_control_step"],
+    "2": [
+      "automated_control_step",
+      "manual_control_step",
+      "dual_control_step",
+      "escalated_control_step"
+    ],
+    "3": [
+      "automated_control_step_secondary",
+      "manual_control_step_secondary",
+      "dual_control_step_secondary",
+      "escalated_control_step_secondary"
+    ]
+  },
+
+  "requirement_predicates": [
+    "requires_manual_review", "requires_dual_control", "requires_aml_signoff",
+    "requires_credit_committee", "requires_collateral_valuation",
+    "requires_compliance_clearance", "requires_legal_opinion",
+    "requires_board_approval", "requires_risk_committee", "requires_kyc_refresh",
+    "requires_source_of_funds_check", "requires_sanctions_screening",
+    "requires_fraud_review", "requires_tax_clearance",
+    "requires_insurance_activation", "requires_notarization",
+    "requires_guarantor_consent", "requires_pep_approval",
+    "requires_limit_override", "requires_exception_approval",
+    "requires_manual_booking", "requires_second_signature",
+    "requires_audit_trail", "requires_regulatory_filing",
+    "requires_collateral_reinspection", "requires_covenant_waiver",
+    "requires_pricing_override", "requires_settlement_confirmation",
+    "requires_custody_verification", "requires_cross_border_permit"
+  ],
+
+  "background_predicates": [
+    "step_flagged_cross_border", "step_flagged_high_value",
+    "step_flagged_priority", "step_sampled_for_qc",
+    "step_flagged_new_customer", "step_flagged_dormant_account",
+    "step_flagged_pep_related", "step_flagged_cash_intensive",
+    "step_flagged_related_party", "step_flagged_high_risk_country",
+    "step_flagged_unusual_pattern", "step_flagged_manual_override",
+    "step_flagged_repeat_application", "step_flagged_seasonal_campaign",
+    "step_flagged_digital_channel", "step_flagged_branch_visit",
+    "step_flagged_watchlist_match", "step_flagged_adverse_media",
+    "step_flagged_credit_monitoring", "step_flagged_collateral_shortfall",
+    "step_flagged_missing_document", "step_flagged_expired_consent",
+    "step_flagged_beneficial_owner_change", "step_flagged_regulatory_inquiry",
+    "step_flagged_audit_sample", "step_flagged_escalation_history",
+    "step_flagged_late_submission", "step_flagged_duplicate_request",
+    "step_flagged_off_hours", "step_flagged_third_party_referral"
+  ],
+
+  "handler_channel_pairs": [
+    ["process_vip_step", "vip_channel"],
+    ["process_corporate_step", "corporate_channel"],
+    ["process_high_risk_step", "high_risk_channel"],
+    ["process_foreign_step", "foreign_channel"],
+    ["process_secured_loan_step", "secured_loan_channel"],
+    ["process_unsecured_loan_step", "unsecured_loan_channel"],
+    ["process_retail_step", "retail_channel"],
+    ["process_sme_step", "sme_channel"],
+    ["process_syndicated_step", "syndicated_channel"],
+    ["process_restructuring_step", "restructuring_channel"],
+    ["process_compliance_alert_step", "compliance_alert_channel"],
+    ["process_audit_escalation_step", "audit_escalation_channel"],
+    ["process_legal_exception_step", "legal_exception_channel"],
+    ["process_fraud_investigation_step", "fraud_investigation_channel"],
+    ["process_urgent_step", "urgent_channel"],
+    ["process_backoffice_step", "backoffice_channel"],
+    ["process_clearing_step", "clearing_channel"],
+    ["process_settlement_step", "settlement_channel"],
+    ["process_treasury_step", "treasury_channel"],
+    ["process_nostro_step", "nostro_channel"],
+    ["process_regulatory_step", "regulatory_channel"],
+    ["process_margin_call_step", "margin_call_channel"],
+    ["process_liquidation_step", "liquidation_channel"],
+    ["process_collection_step", "collection_channel"],
+    ["process_write_off_step", "write_off_channel"],
+    ["process_escalation_step", "escalation_channel"],
+    ["process_manual_review_step", "manual_review_channel"],
+    ["process_automated_step", "automated_channel"],
+    ["process_priority_step", "priority_channel"],
+    ["process_deferral_step", "deferral_channel"]
+  ],
+
+  "variable_names": {
+    "t": "step_item",
+    "t1": "step_from",
+    "t2": "step_to",
+    "t_prev": "previous_step",
+    "t_next": "next_step",
+    "p": "stage",
+    "m": "channel",
+    "x": "step",
+    "l": "tier",
+    "l_curr": "current_tier",
+    "l_next": "next_tier",
+    "l_max": "maximum_tier",
+    "high": "higher_tier",
+    "low": "lower_tier",
+    "m_step": "main_flow_step",
+    "w_task": "case_task",
+    "w_leaf": "case_leaf",
+    "req": "required_step",
+    "w": "case_member",
+    "from": "source_office",
+    "to": "target_office",
+    "loc": "office",
+    "m_prev": "previous_main_step",
+    "m_next": "next_main_step"
+  }
+}
