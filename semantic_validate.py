@@ -27,22 +27,6 @@ from semantic_mapper import (
     rename_plan,
 )
 
-
-LEAK_PATTERNS = [
-    r"^ext_type_\d+$",
-    r"^ext_pred_\d+$",
-    r"^mode_\d+$",
-    r"^execute_task_clone_\d+$",
-    r"^[a-z][a-z0-9_]*_clone_\d+$",
-    r"^phase_\d+$",
-    r"^phase_\d+_branch_\d+_task_\w+$",
-    r"^p_(planning|development|rollout)$",
-    r"^t_[a-z]+_(planning|development|rollout)_\w+$",
-    r"^(worker_\d+_step_\d+|main_step_\d+)_*$",
-    r"^type_mode$",
-    r"^transition_mode$",
-]
-
 _PLAN_LINE_RE = re.compile(r"^\s*(?:\d+:\s*)?\(([^()]*)\)\s*(?:\[[^\]]*\])?\s*$")
 _TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _VARIABLE_RE = re.compile(r"\?[A-Za-z_][A-Za-z0-9_]*")
@@ -160,8 +144,10 @@ def _check_v3_format(mapping: Mapping) -> Dict[str, Any]:
     return _ok({"problems": problems}) if not problems else _failed({"problems": problems})
 
 
-def _check_v4_leaks(texts: Dict[str, str], mapping: Mapping) -> Dict[str, Any]:
-    patterns = [re.compile(pattern) for pattern in LEAK_PATTERNS]
+def _check_v4_leaks(
+    texts: Dict[str, str], mapping: Mapping, leak_patterns: List[str]
+) -> Dict[str, Any]:
+    patterns = [re.compile(pattern) for pattern in leak_patterns]
     source_symbols = set()
     for table in (
         mapping.types, mapping.predicates, mapping.actions,
@@ -285,24 +271,25 @@ def _check_v6_plan(
 
 def _lint(mapping: Mapping, pack: Dict[str, Any]) -> List[str]:
     warnings: List[str] = []
-    allowed_predicate_prefixes = (
-        "requires_", "step_", "is_", "has_", "stage_", "case_",
-        "next_", "prerequisite_", "capacity_", "max_", "located_",
-        "branch_", "transition_", "belongs_", "unknown_",
-    )
-    for source, value in mapping.predicates.items():
-        if not value.startswith(allowed_predicate_prefixes):
-            warnings.append(f"predicate {source} -> {value!r}: unexpected register")
+    lint = (pack or {}).get("lint") or {}
 
-    allowed_action_prefixes = ("process_", "advance_", "recharge_", "relocate_")
-    for source, value in mapping.actions.items():
-        if not value.startswith(allowed_action_prefixes):
-            warnings.append(f"action {source} -> {value!r}: does not start with a verb")
+    allowed_predicate_prefixes = tuple(lint.get("predicate_prefixes") or ())
+    if allowed_predicate_prefixes:
+        for source, value in mapping.predicates.items():
+            if not value.startswith(allowed_predicate_prefixes):
+                warnings.append(f"predicate {source} -> {value!r}: unexpected register")
 
-    allowed_type_suffixes = ("_step", "_tier", "_office", "_stage", "_type")
-    for source, value in mapping.types.items():
-        if not value.endswith(allowed_type_suffixes):
-            warnings.append(f"type {source} -> {value!r}: unexpected type category")
+    allowed_action_prefixes = tuple(lint.get("action_prefixes") or ())
+    if allowed_action_prefixes:
+        for source, value in mapping.actions.items():
+            if not value.startswith(allowed_action_prefixes):
+                warnings.append(f"action {source} -> {value!r}: does not start with a verb")
+
+    allowed_type_suffixes = tuple(lint.get("type_suffixes") or ())
+    if allowed_type_suffixes:
+        for source, value in mapping.types.items():
+            if not value.endswith(allowed_type_suffixes):
+                warnings.append(f"type {source} -> {value!r}: unexpected type category")
 
     for fallback in mapping.fallbacks:
         warnings.append(
@@ -396,6 +383,7 @@ def validate_instance(
     report["checks"]["V3_format"] = _check_v3_format(mapping)
 
     # V4 -- abstraction leaks
+    lint = (pack or {}).get("lint") or {}
     report["checks"]["V4_no_leaks"] = _check_v4_leaks(
         {
             "domain.pddl": themed_domain_text,
@@ -403,6 +391,7 @@ def validate_instance(
             "gold_plan.txt": themed_plan_text,
         },
         mapping,
+        lint.get("leak_patterns") or [],
     )
 
     # V5 -- structural equivalence through inverse mapping

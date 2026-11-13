@@ -258,6 +258,55 @@
     ["process_deferral_step", "deferral_channel"]
   ],
 
+  "naming": {
+    "open_step": "open_case",
+    "close_step": "close_case",
+    "step_template": "step_{number}_{verb}",
+    "step_bare_template": "step_{number}",
+    "step_core": "_step_\\d+",
+    "branch_template": "{stage}_case_{branch}_{label}",
+    "department_template": "{department}_{stage}_{label}",
+    "worker_template": "case_operator_{worker}_step_{step}{suffix}",
+    "main_template": "main_flow_step_{step}{suffix}",
+    "fallback_template": "unknown_{category}_{n}"
+  },
+
+  "lint": {
+    "predicate_prefixes": [
+      "requires_", "step_", "is_", "has_", "stage_", "case_",
+      "next_", "prerequisite_", "capacity_", "max_", "located_",
+      "branch_", "transition_", "belongs_", "unknown_"
+    ],
+    "action_prefixes": ["process_", "advance_", "recharge_", "relocate_"],
+    "type_suffixes": ["_step", "_tier", "_office", "_stage", "_type"],
+    "leak_patterns": [
+      "^ext_type_\\d+$",
+      "^ext_pred_\\d+$",
+      "^mode_\\d+$",
+      "^execute_task_clone_\\d+$",
+      "^[a-z][a-z0-9_]*_clone_\\d+$",
+      "^phase_\\d+$",
+      "^phase_\\d+_branch_\\d+_task_\\w+$",
+      "^p_(planning|development|rollout)$",
+      "^t_[a-z]+_(planning|development|rollout)_\\w+$",
+      "^(worker_\\d+_step_\\d+|main_step_\\d+)_*$",
+      "^type_mode$",
+      "^transition_mode$"
+    ]
+  },
+
+  "source_patterns": {
+    "ext_type": "^ext_type_\\d+$",
+    "ext_pred": "^ext_pred_\\d+$",
+    "mode": "^mode_(\\d+)$",
+    "phase_branch_task": "^phase_(\\d+)_branch_(\\d+)_task_(start|end|\\d+)$",
+    "department_stage_token": "^t_([a-z0-9]+)_(planning|development|rollout)_(start|end|s\\d+)$",
+    "worker_step": "^worker_(\\d+)_step_(\\d+)$",
+    "main_step": "^main_step_(\\d+)$",
+    "clone": "^(.+)_clone_(\\d+)$",
+    "step_token": "^(?:s)?(\\d+)$"
+  },
+
   "variable_names": {
     "t": "step_item",
     "t1": "step_from",

@@ -69,8 +69,42 @@ REQUIRED_PACK_SECTIONS = (
     "background_predicates",
     "handler_channel_pairs",
     "variable_names",
+    "naming",
+    "lint",
+    "source_patterns",
 )
 
+NAMING_KEYS = (
+    "open_step",
+    "close_step",
+    "step_template",
+    "step_bare_template",
+    "step_core",
+    "branch_template",
+    "department_template",
+    "worker_template",
+    "main_template",
+    "fallback_template",
+)
+
+SOURCE_PATTERN_KEYS = (
+    "ext_type",
+    "ext_pred",
+    "mode",
+    "phase_branch_task",
+    "department_stage_token",
+    "worker_step",
+    "main_step",
+    "clone",
+    "step_token",
+)
+
+LINT_KEYS = (
+    "predicate_prefixes",
+    "action_prefixes",
+    "type_suffixes",
+    "leak_patterns",
+)
 
 class SemanticMapperError(RuntimeError):
     """Base class for semantic mapping failures."""
@@ -285,6 +319,39 @@ def validate_pack(pack: Dict[str, Any]) -> List[str]:
         if not isinstance(pair, list) or len(pair) != 2:
             errors.append(f"handler_channel_pairs[{index}]: expected [handler, channel]")
 
+    naming = pack.get("naming")
+    if not isinstance(naming, dict):
+        errors.append("naming: expected an object")
+    else:
+        for key in NAMING_KEYS:
+            if not isinstance(naming.get(key), str) or not naming[key]:
+                errors.append(f"naming[{key!r}]: expected a non-empty string")
+
+    lint = pack.get("lint")
+    if not isinstance(lint, dict):
+        errors.append("lint: expected an object")
+    else:
+        for key in LINT_KEYS:
+            value = lint.get(key)
+            if not isinstance(value, list) or not all(
+                isinstance(item, str) for item in value
+            ):
+                errors.append(f"lint[{key!r}]: expected a list of strings")
+
+    patterns = pack.get("source_patterns")
+    if not isinstance(patterns, dict):
+        errors.append("source_patterns: expected an object")
+    else:
+        for key in SOURCE_PATTERN_KEYS:
+            value = patterns.get(key)
+            if not isinstance(value, str) or not value:
+                errors.append(f"source_patterns[{key!r}]: expected a non-empty string")
+                continue
+            try:
+                re.compile(value)
+            except re.error as exc:
+                errors.append(f"source_patterns[{key!r}]: invalid regex ({exc})")
+
     return errors
 
 
@@ -432,12 +499,19 @@ def _sanitize(name: str) -> str:
     return value
 
 
-def _fit(name: str, max_len: int = MAX_NAME_LEN) -> str:
+def _fit(
+    name: str,
+    max_len: int = MAX_NAME_LEN,
+    step_core: str = r"_step_\d+",
+) -> str:
     if len(name) <= max_len:
         return name
 
     # 1. Keep the structural ``..._step_<N>`` core; drop a trailing verb first.
-    match = re.match(r"^(?P<prefix>.+?)(?P<core>_step_\d+)(?:_[a-z0-9_]+)?$", name)
+    match = re.match(
+        r"^(?P<prefix>.+?)(?P<core>" + step_core + r")(?:_[a-z0-9_]+)?$",
+        name,
+    )
     if match:
         prefix = match.group("prefix")
         core = match.group("core")
@@ -477,9 +551,10 @@ def _append_suffix(base: str, suffix: str, max_len: int = MAX_NAME_LEN) -> str:
 class _NameAllocator:
     """Allocates unique names inside a category and across categories."""
 
-    def __init__(self) -> None:
+    def __init__(self, step_core: str = r"_step_\d+") -> None:
         self.by_category: Dict[str, set] = {}
         self.all_used: set = set()
+        self.step_core = step_core
 
     def _conflict(self, category: str, name: str) -> bool:
         return (
@@ -489,7 +564,7 @@ class _NameAllocator:
         )
 
     def take(self, category: str, candidate: str) -> str:
-        base = _sanitize(_fit(_sanitize(candidate)))
+        base = _sanitize(_fit(_sanitize(candidate), step_core=self.step_core))
         name = base
         index = 2
         while self._conflict(category, name):
@@ -501,7 +576,7 @@ class _NameAllocator:
 
     def take_variable(self, candidate: str) -> str:
         bare = candidate[1:] if candidate.startswith("?") else candidate
-        base = _fit(_sanitize(bare))
+        base = _fit(_sanitize(bare), step_core=self.step_core)
         name = "?" + base
         index = 2
         while self._conflict("variables", name):
@@ -516,14 +591,28 @@ class _NameAllocator:
 # 7. Vocabulary mapping
 # ==========================================
 
-def _type_depth(name: str, types: Dict[str, str]) -> int:
+def _naming(pack: Dict[str, Any]) -> Dict[str, str]:
+    naming = pack.get("naming")
+    if not isinstance(naming, dict):
+        raise PackError("pack is missing the 'naming' section")
+    return naming
+
+
+def _source_patterns(pack: Dict[str, Any]) -> Dict[str, str]:
+    patterns = pack.get("source_patterns")
+    if not isinstance(patterns, dict):
+        raise PackError("pack is missing the 'source_patterns' section")
+    return patterns
+
+
+def _type_depth(name: str, types: Dict[str, str], ext_type_pattern: str) -> int:
     depth = 0
     current = name
     seen = set()
     while current in types and current not in seen:
         seen.add(current)
         parent = types[current]
-        if not parent.startswith("ext_type_"):
+        if not re.match(ext_type_pattern, parent):
             break
         depth += 1
         current = parent
@@ -535,22 +624,29 @@ def _stage_verbs(pack: Dict[str, Any], stage: str) -> List[str]:
     return verbs
 
 
-def _step_label(pack: Dict[str, Any], stage: str, token: str) -> str:
+def _step_label(
+    pack: Dict[str, Any],
+    stage: str,
+    token: str,
+    patterns: Optional[Dict[str, str]] = None,
+) -> str:
+    naming = _naming(pack)
+    patterns = patterns or _source_patterns(pack)
     if token == "start":
-        return "open_case"
+        return naming["open_step"]
     if token == "end":
-        return "close_case"
-    match = re.match(r"^(?:s)?(\d+)$", token)
+        return naming["close_step"]
+    match = re.match(patterns["step_token"], token)
     if not match:
         return _sanitize(token)
     number = int(match.group(1))
     if number == 0:
-        return "step_0_open_case"
+        return naming["step_template"].format(number=0, verb=naming["open_step"])
     verbs = _stage_verbs(pack, stage)
     if not verbs:
-        return f"step_{number}"
+        return naming["step_bare_template"].format(number=number)
     verb = verbs[(number - 1) % len(verbs)]
-    return f"step_{number}_{verb}"
+    return naming["step_template"].format(number=number, verb=verb)
 
 
 def _domain_target(domain_name: str, pack: Dict[str, Any]) -> str:
@@ -559,11 +655,11 @@ def _domain_target(domain_name: str, pack: Dict[str, Any]) -> str:
                 or domain_name.startswith(key + "_"):
             return value
     base = _sanitize(domain_name)
-    return base if base not in RESERVED_WORDS else pack.get("default_domain_name", "business_workflow")
+    return base if base not in RESERVED_WORDS else pack.get("default_domain_name", "workflow")
 
 
 def _problem_target(pack: Dict[str, Any]) -> str:
-    return pack.get("default_problem_name", "business_case_bundle")
+    return pack.get("default_problem_name", "workflow_bundle")
 
 
 def _map_instance_symbol(
@@ -572,18 +668,20 @@ def _map_instance_symbol(
     is_constant: bool,
 ) -> Optional[str]:
     """Return a semantic candidate or ``None`` if L5 fallback is required."""
+    naming = _naming(pack)
+    patterns = _source_patterns(pack)
     base = name.rstrip("_")
 
     if base in pack.get("base_constants", {}):
         return pack["base_constants"][base]
 
-    mode_match = re.match(r"^mode_(\d+)$", base)
+    mode_match = re.match(patterns["mode"], base)
     if mode_match:
         pairs = pack["handler_channel_pairs"]
         if pairs:
             return pairs[int(mode_match.group(1)) % len(pairs)][1]
 
-    family_a = re.match(r"^phase_(\d+)_branch_(\d+)_task_(start|end|\d+)$", base)
+    family_a = re.match(patterns["phase_branch_task"], base)
     if family_a:
         stage_index = int(family_a.group(1)) - 1
         stage_names = pack["stage_names"]
@@ -592,40 +690,44 @@ def _map_instance_symbol(
         else:
             stage = stage_names[-1]
         branch = int(family_a.group(2))
-        label = _step_label(pack, stage, family_a.group(3))
-        return f"{stage}_case_{branch}_{label}"
+        label = _step_label(pack, stage, family_a.group(3), patterns)
+        return naming["branch_template"].format(
+            stage=stage, branch=branch, label=label
+        )
 
-    family_b = re.match(
-        r"^t_([a-z0-9]+)_(planning|development|rollout)_(start|end|s\d+)$", base
-    )
+    family_b = re.match(patterns["department_stage_token"], base)
     if family_b:
         dept_raw = family_b.group(1)
         dept = pack["segment_lexicon"].get(dept_raw, dept_raw)
         stage = pack["stage_aliases"].get(family_b.group(2), family_b.group(2))
-        label = _step_label(pack, stage, family_b.group(3))
-        return f"{dept}_{stage}_{label}"
+        label = _step_label(pack, stage, family_b.group(3), patterns)
+        return naming["department_template"].format(
+            department=dept, stage=stage, label=label
+        )
 
-    worker = re.match(r"^worker_(\d+)_step_(\d+)$", base)
+    worker = re.match(patterns["worker_step"], base)
     if worker:
         number = int(worker.group(2))
         if number == 0:
-            suffix = "_open_case"
+            suffix = "_" + naming["open_step"]
         else:
             verbs = _stage_verbs(pack, "generic")
             verb = verbs[(number - 1) % len(verbs)] if verbs else ""
             suffix = f"_{verb}" if verb else ""
-        return f"case_operator_{int(worker.group(1))}_step_{number}{suffix}"
+        return naming["worker_template"].format(
+            worker=int(worker.group(1)), step=number, suffix=suffix
+        )
 
-    main = re.match(r"^main_step_(\d+)$", base)
+    main = re.match(patterns["main_step"], base)
     if main:
         number = int(main.group(1))
         if number == 0:
-            suffix = "_open_case"
+            suffix = "_" + naming["open_step"]
         else:
             verbs = _stage_verbs(pack, "generic")
             verb = verbs[(number - 1) % len(verbs)] if verbs else ""
             suffix = f"_{verb}" if verb else ""
-        return f"main_flow_step_{number}{suffix}"
+        return naming["main_template"].format(step=number, suffix=suffix)
 
     return _segment_translate(base, pack)
 
@@ -646,7 +748,9 @@ def _segment_translate(base: str, pack: Dict[str, Any]) -> Optional[str]:
     return "_".join(result)
 
 
-def _detect_registers(profile: SemanticProfile) -> Dict[str, str]:
+def _detect_registers(
+    profile: SemanticProfile, ext_pred_pattern: str
+) -> Dict[str, str]:
     used_in_precondition = set()
     for action in profile.actions.values():
         for node in _walk_lists(action.precondition):
@@ -654,13 +758,18 @@ def _detect_registers(profile: SemanticProfile) -> Dict[str, str]:
                 used_in_precondition.add(node[0])
     registers = {}
     for name in profile.predicates:
-        if re.match(r"^ext_pred_\d+$", name):
+        if re.match(ext_pred_pattern, name):
             registers[name] = "requirement" if name in used_in_precondition else "background"
     return registers
 
 
-def _fallback(category: str, source: str, counter: int) -> Tuple[str, Dict[str, str]]:
-    assigned = f"unknown_{category}_{counter}"
+def _fallback(
+    category: str,
+    source: str,
+    counter: int,
+    template: str,
+) -> Tuple[str, Dict[str, str]]:
+    assigned = template.format(category=category, n=counter)
     warning = {
         "category": category,
         "source": source,
@@ -677,13 +786,17 @@ def _fallback(category: str, source: str, counter: int) -> Tuple[str, Dict[str, 
 def build_mapping(profile: SemanticProfile, pack: Dict[str, Any]) -> Mapping:
     """Pure, deterministic profile -> mapping function."""
     mapping = Mapping(pack_id=pack.get("pack_id", ""), pack_version=pack.get("version", ""))
-    alloc = _NameAllocator()
+    naming = _naming(pack)
+    patterns = _source_patterns(pack)
+    alloc = _NameAllocator(naming["step_core"])
     fallback_counters: Dict[str, int] = {}
 
     def fallback_name(category: str, source: str) -> str:
         counter = fallback_counters.get(category, 0) + 1
         fallback_counters[category] = counter
-        assigned, warning = _fallback(category, source, counter)
+        assigned, warning = _fallback(
+            category, source, counter, naming["fallback_template"]
+        )
         mapping.fallbacks.append(warning)
         return alloc.take(category, assigned)
 
@@ -702,8 +815,8 @@ def build_mapping(profile: SemanticProfile, pack: Dict[str, Any]) -> Mapping:
     for name, parent in profile.types.items():
         if name in pack["base_types"]:
             candidate = pack["base_types"][name]
-        elif re.match(r"^ext_type_\d+$", name):
-            depth = _type_depth(name, profile.types)
+        elif re.match(patterns["ext_type"], name):
+            depth = _type_depth(name, profile.types, patterns["ext_type"])
             taxonomies = pack.get("type_taxonomy", {})
             pool = taxonomies.get(str(depth))
             if not pool:
@@ -723,7 +836,7 @@ def build_mapping(profile: SemanticProfile, pack: Dict[str, Any]) -> Mapping:
         mapping.types[name] = alloc.take("types", candidate)
 
     # L2: predicates
-    registers = _detect_registers(profile)
+    registers = _detect_registers(profile, patterns["ext_pred"])
     mapping.predicate_registers = registers
     register_counters = {"requirement": 0, "background": 0}
     for name in profile.predicates:
@@ -731,7 +844,7 @@ def build_mapping(profile: SemanticProfile, pack: Dict[str, Any]) -> Mapping:
             candidate = pack["base_predicates"][name]
         elif name in pack["generated_predicates"]:
             candidate = pack["generated_predicates"][name]
-        elif re.match(r"^ext_pred_\d+$", name):
+        elif re.match(patterns["ext_pred"], name):
             register = registers.get(name, "background")
             pool = pack["requirement_predicates"] if register == "requirement" \
                 else pack["background_predicates"]
@@ -755,7 +868,7 @@ def build_mapping(profile: SemanticProfile, pack: Dict[str, Any]) -> Mapping:
         if name in pack["base_actions"]:
             candidate = pack["base_actions"][name]
         else:
-            clone = re.match(r"^(.+)_clone_(\d+)$", name)
+            clone = re.match(patterns["clone"], name)
             if clone and pairs:
                 index = int(clone.group(2))
                 candidate = pairs[index % len(pairs)][0]
