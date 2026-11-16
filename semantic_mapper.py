@@ -41,7 +41,7 @@ DEFAULT_PACK_PATH = os.path.join(
     "finance_banking_v1.json",
 )
 
-MAX_NAME_LEN = 48
+MAX_NAME_LEN = 92
 NAME_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 RESERVED_WORDS = {
@@ -68,6 +68,12 @@ REQUIRED_PACK_SECTIONS = (
     "requirement_predicates",
     "background_predicates",
     "handler_channel_pairs",
+    "case_profiles",
+    "worker_roles",
+    "capacity_tiers",
+    "branch_offices",
+    "alternative_markers",
+    "disambiguators",
     "variable_names",
     "naming",
     "lint",
@@ -77,9 +83,7 @@ REQUIRED_PACK_SECTIONS = (
 NAMING_KEYS = (
     "open_step",
     "close_step",
-    "step_template",
     "step_bare_template",
-    "step_core",
     "branch_template",
     "department_template",
     "worker_template",
@@ -95,6 +99,8 @@ SOURCE_PATTERN_KEYS = (
     "department_stage_token",
     "worker_step",
     "main_step",
+    "level",
+    "location",
     "clone",
     "step_token",
 )
@@ -319,6 +325,30 @@ def validate_pack(pack: Dict[str, Any]) -> List[str]:
         if not isinstance(pair, list) or len(pair) != 2:
             errors.append(f"handler_channel_pairs[{index}]: expected [handler, channel]")
 
+    require_list("worker_roles", 1)
+    require_list("alternative_markers", 1)
+    require_list("disambiguators", 1)
+    require_list("capacity_tiers", 1)
+    require_list("branch_offices", 1)
+
+    profiles = pack.get("case_profiles")
+    if not isinstance(profiles, dict):
+        errors.append("case_profiles: expected an object")
+    else:
+        capacity = 1
+        for key in ("business_lines", "service_channels"):
+            values = profiles.get(key)
+            if not isinstance(values, list) or not values or not all(
+                isinstance(item, str) and item for item in values
+            ):
+                errors.append(f"case_profiles[{key!r}]: expected a non-empty list of words")
+            else:
+                capacity *= len(values)
+        if capacity < 1024:
+            errors.append(
+                "case_profiles: expected at least 1024 business-line/channel combinations"
+            )
+
     naming = pack.get("naming")
     if not isinstance(naming, dict):
         errors.append("naming: expected an object")
@@ -326,6 +356,11 @@ def validate_pack(pack: Dict[str, Any]) -> List[str]:
         for key in NAMING_KEYS:
             if not isinstance(naming.get(key), str) or not naming[key]:
                 errors.append(f"naming[{key!r}]: expected a non-empty string")
+            elif any(placeholder in naming[key]
+                     for placeholder in ("{branch}", "{step}", "{number}", "{depth}")):
+                errors.append(
+                    f"naming[{key!r}]: structural indices are not allowed in names"
+                )
 
     lint = pack.get("lint")
     if not isinstance(lint, dict):
@@ -499,47 +534,28 @@ def _sanitize(name: str) -> str:
     return value
 
 
-def _fit(
-    name: str,
-    max_len: int = MAX_NAME_LEN,
-    step_core: str = r"_step_\d+",
-) -> str:
+def _fit(name: str, max_len: int = MAX_NAME_LEN) -> str:
+    """Shorten an over-long name while keeping its first and most specific tokens.
+
+    Semantic names are ``<stage>_<case profile>_<verb>``; the stage is the first
+    token and the verb is the tail.  Dropping middle qualifier words preserves
+    more meaning than dropping the leading ones.
+    """
     if len(name) <= max_len:
         return name
 
-    # 1. Keep the structural ``..._step_<N>`` core; drop a trailing verb first.
-    match = re.match(
-        r"^(?P<prefix>.+?)(?P<core>" + step_core + r")(?:_[a-z0-9_]+)?$",
-        name,
-    )
-    if match:
-        prefix = match.group("prefix")
-        core = match.group("core")
-        if len(prefix) + len(core) <= max_len:
-            return prefix + core
-        parts = prefix.split("_")
-        while len(parts) > 1 and len("_".join(parts)) + len(core) > max_len:
-            parts.pop(0)
-        candidate = "_".join(parts) + core
-        if len(candidate) <= max_len:
-            return candidate
-        return candidate[-max_len:].lstrip("_")
-
-    # 2. No step counter: drop leading words, keeping the most specific tail.
     parts = name.split("_")
-    while len(parts) > 1 and len("_".join(parts)) > max_len:
-        parts.pop(0)
-    shortened = "_".join(parts)
-    if len(shortened) <= max_len:
-        return shortened
-
-    match = re.match(r"^(.*?)(_\d+)$", shortened)
-    if match:
-        head, suffix = match.group(1), match.group(2)
-        room = max_len - len(suffix)
-        if room > 0:
-            return head[:room].rstrip("_") + suffix
-    return shortened[:max_len].rstrip("_")
+    head = parts[0]
+    tail: List[str] = []
+    for part in reversed(parts[1:]):
+        candidate = "_".join([head] + [part] + tail)
+        if len(candidate) > max_len:
+            break
+        tail.insert(0, part)
+    shortened = "_".join([head] + tail)
+    if shortened:
+        return shortened[:max_len].rstrip("_")
+    return name[:max_len].rstrip("_")
 
 
 def _append_suffix(base: str, suffix: str, max_len: int = MAX_NAME_LEN) -> str:
@@ -548,13 +564,30 @@ def _append_suffix(base: str, suffix: str, max_len: int = MAX_NAME_LEN) -> str:
     return (stem + suffix).strip("_")
 
 
+def _word_index(index: int, words: Sequence[str]) -> str:
+    """Encode a zero-based counter as a deterministic sequence of words.
+
+    ``0 -> words[0]``, ``1 -> words[1]``, ..., ``len(words) -> words[0] +
+    words[0]``.  The encoding is bijective, so two different counters never
+    produce the same phrase even after the base vocabulary is exhausted.
+    """
+    if not words:
+        return "variant"
+    result: List[str] = []
+    value = index + 1
+    while value > 0:
+        value, remainder = divmod(value - 1, len(words))
+        result.append(words[remainder])
+    return "_".join(result)
+
+
 class _NameAllocator:
     """Allocates unique names inside a category and across categories."""
 
-    def __init__(self, step_core: str = r"_step_\d+") -> None:
+    def __init__(self, disambiguators: Optional[Sequence[str]] = None) -> None:
         self.by_category: Dict[str, set] = {}
         self.all_used: set = set()
-        self.step_core = step_core
+        self.disambiguators = list(disambiguators or [])
 
     def _conflict(self, category: str, name: str) -> bool:
         return (
@@ -564,11 +597,12 @@ class _NameAllocator:
         )
 
     def take(self, category: str, candidate: str) -> str:
-        base = _sanitize(_fit(_sanitize(candidate), step_core=self.step_core))
+        base = _sanitize(_fit(_sanitize(candidate)))
         name = base
-        index = 2
+        index = 0
         while self._conflict(category, name):
-            name = _append_suffix(base, f"_{index}")
+            suffix = "_" + _word_index(index, self.disambiguators)
+            name = _append_suffix(base, suffix)
             index += 1
         self.by_category.setdefault(category, set()).add(name)
         self.all_used.add(name)
@@ -576,11 +610,12 @@ class _NameAllocator:
 
     def take_variable(self, candidate: str) -> str:
         bare = candidate[1:] if candidate.startswith("?") else candidate
-        base = _fit(_sanitize(bare), step_core=self.step_core)
+        base = _fit(_sanitize(bare))
         name = "?" + base
-        index = 2
+        index = 0
         while self._conflict("variables", name):
-            name = "?" + _append_suffix(base, f"_{index}")
+            suffix = "_" + _word_index(index, self.disambiguators)
+            name = "?" + _append_suffix(base, suffix)
             index += 1
         self.by_category.setdefault("variables", set()).add(name)
         self.all_used.add(name)
@@ -657,6 +692,41 @@ def _ordered_objects(names: Iterable[str]) -> List[str]:
     return sorted(names, key=lambda name: (_alt_depth(name), _natural_key(name)))
 
 
+def stage_verb(pack: Dict[str, Any], stage: str, number: int) -> str:
+    """Business verb for the ``number``-th step of a stage (1-based)."""
+    verbs = _stage_verbs(pack, stage)
+    if not verbs:
+        return _naming(pack).get("step_bare_template", "process_step")
+    return verbs[(number - 1) % len(verbs)]
+
+
+def case_qualifier(pack: Dict[str, Any], branch: int) -> str:
+    """Semantic case profile for a branch, without structural indices.
+
+    The profile is a deterministic combination of a business line and a
+    service channel from the pack.  With 32 x 32 entries this covers 1024
+    parallel branches; the alternative markers extend the range further.
+    """
+    profiles = pack.get("case_profiles") or {}
+    lines = list(profiles.get("business_lines") or ["retail"])
+    channels = list(profiles.get("service_channels") or ["branch"])
+    markers = list(pack.get("alternative_markers") or ["variant"])
+    value = abs(int(branch)) - 1
+    parts = [
+        lines[value % len(lines)],
+        channels[(value // len(lines)) % len(channels)],
+    ]
+    higher = value // (len(lines) * len(channels))
+    if higher:
+        parts.append(_word_index(higher - 1, markers))
+    return "_".join(parts)
+
+
+def _alternative_marker(pack: Dict[str, Any], depth: int) -> str:
+    markers = list(pack.get("alternative_markers") or ["variant"])
+    return _word_index(depth - 1, markers)
+
+
 def _step_label(
     pack: Dict[str, Any],
     stage: str,
@@ -667,30 +737,20 @@ def _step_label(
     naming = _naming(pack)
     patterns = patterns or _source_patterns(pack)
     if token == "start":
-        if depth:
-            return naming.get("alternative_open_step", "open_case_alt_{depth}").format(depth=depth)
-        return naming["open_step"]
-    if token == "end":
-        if depth:
-            return naming.get("alternative_close_step", "close_case_alt_{depth}").format(depth=depth)
-        return naming["close_step"]
-    match = re.match(patterns["step_token"], token)
-    if not match:
-        return _sanitize(token)
-    number = int(match.group(1))
-    if number == 0:
-        if depth:
-            return naming.get("alternative_open_step", "open_case_alt_{depth}").format(depth=depth)
-        return naming["step_template"].format(number=0, verb=naming["open_step"])
+        label = naming["open_step"]
+    elif token == "end":
+        label = naming["close_step"]
+    else:
+        match = re.match(patterns["step_token"], token)
+        if not match:
+            label = _sanitize(token)
+        else:
+            number = int(match.group(1))
+            label = naming["open_step"] if number == 0 \
+                else stage_verb(pack, stage, number)
     if depth:
-        return naming.get(
-            "alternative_step_template", "step_{number}_alt_{depth}"
-        ).format(number=number, depth=depth)
-    verbs = _stage_verbs(pack, stage)
-    if not verbs:
-        return naming["step_bare_template"].format(number=number)
-    verb = verbs[(number - 1) % len(verbs)]
-    return naming["step_template"].format(number=number, verb=verb)
+        label = f"{label}_{_alternative_marker(pack, depth)}"
+    return label
 
 
 def _domain_target(domain_name: str, pack: Dict[str, Any]) -> str:
@@ -737,7 +797,7 @@ def _map_instance_symbol(
         branch = int(family_a.group(2))
         label = _step_label(pack, stage, family_a.group(3), patterns, depth)
         return naming["branch_template"].format(
-            stage=stage, branch=branch, label=label
+            stage=stage, case=case_qualifier(pack, branch), label=label
         )
 
     family_b = re.match(patterns["department_stage_token"], base)
@@ -752,37 +812,37 @@ def _map_instance_symbol(
 
     worker = re.match(patterns["worker_step"], base)
     if worker:
+        roles = list(pack.get("worker_roles") or ["case_officer"])
+        role = roles[(int(worker.group(1)) - 1) % len(roles)]
         number = int(worker.group(2))
+        label = naming["open_step"] if number == 0 \
+            else stage_verb(pack, "generic", number)
         if depth:
-            return naming.get(
-                "alternative_worker_template",
-                "case_operator_{worker}_step_{step}_alt_{depth}",
-            ).format(worker=int(worker.group(1)), step=number, depth=depth)
-        if number == 0:
-            suffix = "_" + naming["open_step"]
-        else:
-            verbs = _stage_verbs(pack, "generic")
-            verb = verbs[(number - 1) % len(verbs)] if verbs else ""
-            suffix = f"_{verb}" if verb else ""
-        return naming["worker_template"].format(
-            worker=int(worker.group(1)), step=number, suffix=suffix
-        )
+            label = f"{label}_{_alternative_marker(pack, depth)}"
+        return naming["worker_template"].format(worker=role, label=label)
 
     main = re.match(patterns["main_step"], base)
     if main:
         number = int(main.group(1))
+        label = naming["open_step"] if number == 0 \
+            else stage_verb(pack, "generic", number)
         if depth:
-            return naming.get(
-                "alternative_main_template",
-                "main_flow_step_{step}_alt_{depth}",
-            ).format(step=number, depth=depth)
-        if number == 0:
-            suffix = "_" + naming["open_step"]
-        else:
-            verbs = _stage_verbs(pack, "generic")
-            verb = verbs[(number - 1) % len(verbs)] if verbs else ""
-            suffix = f"_{verb}" if verb else ""
-        return naming["main_template"].format(step=number, suffix=suffix)
+            label = f"{label}_{_alternative_marker(pack, depth)}"
+        return naming["main_template"].format(label=label)
+
+    level = re.match(patterns["level"], base)
+    if level:
+        tiers = list(pack.get("capacity_tiers") or [])
+        if tiers:
+            tier = tiers[int(level.group(1)) % len(tiers)]
+            return f"capacity_tier_{tier}"
+
+    location = re.match(patterns["location"], base)
+    if location:
+        offices = list(pack.get("branch_offices") or [])
+        if offices:
+            office = offices[(int(location.group(1)) - 1) % len(offices)]
+            return f"branch_office_{office}"
 
     return _segment_translate(base, pack)
 
@@ -823,8 +883,10 @@ def _fallback(
     source: str,
     counter: int,
     template: str,
+    disambiguators: Sequence[str] = (),
 ) -> Tuple[str, Dict[str, str]]:
-    assigned = template.format(category=category, n=counter)
+    marker = _word_index(counter - 1, list(disambiguators) or ["variant"])
+    assigned = template.format(category=category, marker=marker)
     warning = {
         "category": category,
         "source": source,
@@ -843,14 +905,16 @@ def build_mapping(profile: SemanticProfile, pack: Dict[str, Any]) -> Mapping:
     mapping = Mapping(pack_id=pack.get("pack_id", ""), pack_version=pack.get("version", ""))
     naming = _naming(pack)
     patterns = _source_patterns(pack)
-    alloc = _NameAllocator(naming["step_core"])
+    disambiguators = list(pack.get("disambiguators") or [])
+    alloc = _NameAllocator(disambiguators)
     fallback_counters: Dict[str, int] = {}
 
     def fallback_name(category: str, source: str) -> str:
         counter = fallback_counters.get(category, 0) + 1
         fallback_counters[category] = counter
         assigned, warning = _fallback(
-            category, source, counter, naming["fallback_template"]
+            category, source, counter, naming["fallback_template"],
+            disambiguators,
         )
         mapping.fallbacks.append(warning)
         return alloc.take(category, assigned)

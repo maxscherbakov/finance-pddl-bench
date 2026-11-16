@@ -21,7 +21,13 @@ import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from pddl_parser import parse_pddl
-from semantic_mapper import Mapping, invert_mapping, parse_typed_items
+from semantic_mapper import (
+    Mapping,
+    case_qualifier,
+    invert_mapping,
+    parse_typed_items,
+    stage_verb,
+)
 
 # ---------------------------------------------------------------------------
 # Loading helpers
@@ -210,12 +216,16 @@ def check_embedded_attributes(
             token = family_a.group(3)
             stage = stage_names[phase - 1] if 0 <= phase - 1 < len(stage_names) \
                 else stage_names[-1]
-            expected_parts = [stage, f"case_{branch}"]
+            expected_parts = [stage, f"case_{case_qualifier(pack, branch)}"]
             if token in ("start", "end"):
                 expected_parts.append(naming["open_step"] if token == "start"
                                       else naming["close_step"])
             else:
-                expected_parts.append(f"step_{int(token)}")
+                number = int(token)
+                expected_parts.append(
+                    naming["open_step"] if number == 0
+                    else stage_verb(pack, stage, number)
+                )
             for part in expected_parts:
                 if part not in target:
                     issues.append(_issue(
@@ -243,7 +253,8 @@ def check_embedded_attributes(
                     source=source, target=target,
                 ))
             if token.startswith("s") and token[1:].isdigit():
-                if f"step_{int(token[1:])}" not in target:
+                verb = stage_verb(pack, stage, int(token[1:]))
+                if verb not in target:
                     issues.append(_issue(
                         "P2.2",
                         f"object {source!r} -> {target!r} lost step {token!r}",
@@ -255,17 +266,28 @@ def check_embedded_attributes(
                     f"object {source!r} -> {target!r} lost open marker",
                     source=source, target=target,
                 ))
+            elif token == "end" and naming["close_step"] not in target:
+                issues.append(_issue(
+                    "P2.2",
+                    f"object {source!r} -> {target!r} lost close marker",
+                    source=source, target=target,
+                ))
             continue
 
         worker = re.match(patterns["worker_step"], source)
         if worker:
-            if f"case_operator_{worker.group(1)}" not in target:
+            roles = list(pack.get("worker_roles") or ["case_officer"])
+            role = roles[(int(worker.group(1)) - 1) % len(roles)]
+            if role not in target:
                 issues.append(_issue(
                     "P2.2",
                     f"object {source!r} -> {target!r} lost worker {worker.group(1)!r}",
                     source=source, target=target,
                 ))
-            if f"step_{int(worker.group(2))}" not in target:
+            number = int(worker.group(2))
+            label = naming["open_step"] if number == 0 \
+                else stage_verb(pack, "generic", number)
+            if label not in target:
                 issues.append(_issue(
                     "P2.2",
                     f"object {source!r} -> {target!r} lost step",
@@ -275,7 +297,10 @@ def check_embedded_attributes(
 
         main = re.match(patterns["main_step"], source)
         if main:
-            if f"main_flow_step_{int(main.group(1))}" not in target:
+            number = int(main.group(1))
+            label = naming["open_step"] if number == 0 \
+                else stage_verb(pack, "generic", number)
+            if label not in target:
                 issues.append(_issue(
                     "P2.2",
                     f"object {source!r} -> {target!r} lost main step",

@@ -1,6 +1,6 @@
 {
   "pack_id": "finance_banking_v1",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Retail and corporate banking workflow vocabulary for PDDL benchmark grounding",
 
   "base_types": {
@@ -258,22 +258,54 @@
     ["process_deferral_step", "deferral_channel"]
   ],
 
+  "case_profiles": {
+    "business_lines": [
+      "retail", "sme", "corporate", "private", "wealth", "institutional",
+      "government", "nonprofit", "startup", "midmarket", "enterprise",
+      "microfinance", "agricultural", "mortgage", "autofinance", "creditcard",
+      "overdraft", "leasing", "trade", "treasury", "custody", "brokerage",
+      "insurance", "pension", "fintech", "cooperative", "municipal",
+      "sovereign", "syndicated", "project", "asset", "structured"
+    ],
+    "service_channels": [
+      "branch", "digital", "mobile", "online", "call", "advisor", "broker",
+      "agent", "partner", "correspondent", "api", "openbanking", "atm",
+      "kiosk", "mail", "inperson", "remote", "hybrid", "wholesale", "direct",
+      "indirect", "thirdparty", "marketplace", "affiliate", "referral",
+      "embedded", "selfservice", "assisted", "priority", "premium",
+      "standard", "express"
+    ]
+  },
+
+  "worker_roles": [
+    "intake_officer", "credit_analyst", "risk_manager", "compliance_officer",
+    "disbursement_officer", "relationship_manager", "operations_specialist",
+    "underwriting_lead", "collections_officer", "quality_reviewer"
+  ],
+
+  "capacity_tiers": ["entry", "basic", "standard", "extended", "high", "maximum"],
+
+  "branch_offices": [
+    "downtown", "harbor", "airport", "westgate", "northpoint", "lakeside",
+    "centennial", "market_square"
+  ],
+
+  "alternative_markers": ["rework", "alternate", "exception", "escalation"],
+
+  "disambiguators": [
+    "secondary", "tertiary", "quaternary", "quinary", "senary", "septenary",
+    "octonary", "nonary"
+  ],
+
   "naming": {
     "open_step": "open_case",
     "close_step": "close_case",
-    "step_template": "step_{number}_{verb}",
-    "step_bare_template": "step_{number}",
-    "step_core": "_step_\\d+",
-    "branch_template": "{stage}_case_{branch}_{label}",
+    "step_bare_template": "process_step",
+    "branch_template": "{stage}_case_{case}_{label}",
     "department_template": "{department}_{stage}_{label}",
-    "worker_template": "case_operator_{worker}_step_{step}{suffix}",
-    "main_template": "main_flow_step_{step}{suffix}",
-    "fallback_template": "unknown_{category}_{n}",
-    "alternative_step_template": "step_{number}_alt_{depth}",
-    "alternative_open_step": "open_case_alt_{depth}",
-    "alternative_close_step": "close_case_alt_{depth}",
-    "alternative_worker_template": "case_operator_{worker}_step_{step}_alt_{depth}",
-    "alternative_main_template": "main_flow_step_{step}_alt_{depth}"
+    "worker_template": "operator_{worker}_{label}",
+    "main_template": "main_flow_{label}",
+    "fallback_template": "unknown_{category}_{marker}"
   },
 
   "lint": {
@@ -308,6 +340,8 @@
     "department_stage_token": "^t_([a-z0-9]+)_(planning|development|rollout)_(start|end|s\\d+)$",
     "worker_step": "^worker_(\\d+)_step_(\\d+)$",
     "main_step": "^main_step_(\\d+)$",
+    "level": "^level_(\\d+)$",
+    "location": "^location_(\\d+)$",
     "clone": "^(.+)_clone_(\\d+)$",
     "step_token": "^(?:s)?(\\d+)$"
   },

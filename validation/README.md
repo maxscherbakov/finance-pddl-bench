@@ -50,8 +50,10 @@ output/validation/
   exceeds the 300 s budget).
 * **P1** — V1–V6 and `_lint` from `semantic_validate`.
 * **P2** — `validation/semantic_checks.py`: round-trip, embedded
-  stage/branch/step/worker attributes, chain and plan order, clone/channel
-  pairing. In cyclic topologies a chain may legally skip steps (shortcut
+  stage/business-profile/step-verb worker attributes, chain and plan order,
+  clone/channel pairing. Names carry no numeric `case_k`/`step_n`: a branch is
+  identified by its business profile (`case_retail_branch`, ...) and a step by
+  its stage verb. In cyclic topologies a chain may legally skip steps (shortcut
   edges), so P2.3 requires forward movement and rejects only backwards jumps;
   an explicit reset to step 0 is allowed.
 * **P3** — predicate register pools, object identity in `:init`, no dangling

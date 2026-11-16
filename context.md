@@ -47,9 +47,9 @@
 Абстрактные имена (`execute_task_clone_2`, `ext_pred_4`, `ext_type_1`, `phase_1_branch_2_task_3`) заменяются на терминологию из **финансовой сферы (банкинг, кредитование, комплаенс)**. Маппинг полностью детерминированный (seed оставлен только для совместимости API).
 
 Ключевые принципы:
-1.  **Пак — единственный источник лексики.** В `packs/finance_banking_v1.json` лежат `base_types`, `base_predicates`, `generated_predicates`, `base_actions`, `stage_names`, `segment_lexicon`, `case_step_verbs`, `type_taxonomy`, `handler_channel_pairs`, `variable_names`, а также секции `naming`, `lint`, `source_patterns`. Хардкода словарей в коде больше нет.
-2.  **Шаблоны имён.** `naming` задаёт `open_step`, `close_step`, `step_template` (`step_{number}_{verb}`), `branch_template`, `department_template`, `worker_template`, `main_template`, `fallback_template` и `step_core`. Это позволяет менять схему именования без правки Python.
-3.  **Regex исходных имён.** `source_patterns` описывает, как разбирать `ext_type_N`, `ext_pred_N`, `mode_N`, `phase_N_branch_N_task_X`, `t_<dept>_<stage>_<step>`, `worker_N_step_N`, `main_step_N`, `*_clone_N`.
+1.  **Пак — единственный источник лексики.** В `packs/finance_banking_v1.json` лежат `base_types`, `base_predicates`, `generated_predicates`, `base_actions`, `stage_names`, `segment_lexicon`, `case_step_verbs`, `type_taxonomy`, `handler_channel_pairs`, `case_profiles`, `worker_roles`, `capacity_tiers`, `branch_offices`, `variable_names`, а также секции `naming`, `lint`, `source_patterns`. Хардкода словарей в коде больше нет.
+2.  **Шаблоны имён без структурных индексов.** `naming` задаёт `open_step`, `close_step`, `branch_template`, `department_template`, `worker_template`, `main_template`, `fallback_template`, `step_bare_template`. В именах задач нет `case_k` / `step_n`: ветка получает бизнес-профиль (`case_<business_line>_<channel>`), а шаг — глагол стадии (`verify_income`, `score_credit`, ...). `validate_pack` отклоняет шаблоны с `{branch}`, `{step}`, `{number}` или `{depth}`.
+3.  **Regex исходных имён.** `source_patterns` описывает, как разбирать `ext_type_N`, `ext_pred_N`, `mode_N`, `phase_N_branch_N_task_X`, `t_<dept>_<stage>_<step>`, `worker_N_step_N`, `main_step_N`, `level_N`, `location_N`, `*_clone_N`.
 4.  **Логическая консистентность.** Замены идут по AST и одновременно применяются к домену (`:types`, `:predicates`, `:precondition`, `:effect`), проблеме (`:objects`, `:init`, `:goal`) и gold-плану.
 5.  **Двухслойная проверка.** `semantic_mapper` строит `mapping` и применяет его; `semantic_validate` независимо проверяет результат (V1–V6) и пишет `mapping.json` + `report.json` в каждую выходную папку.
 6.  **Batch-режим.** `run(abstract_root, output_root, ...)` обходит дерево инстансов, поддерживает `--workers`, `--only`, `--force`, `--verify-planner {none,sample,all}` и ведёт resumable `manifest.csv`.
@@ -114,9 +114,10 @@ run_fast_downward(
 *   **Извлечение профиля:** `extract_profile(domain_ast, problem_ast)` → `SemanticProfile` (типы, предикаты, действия, константы, объекты, переменные, иерархия типов).
 *   **Построение маппинга:** `build_mapping(profile, pack)` → `Mapping`; использует `_map_instance_symbol`, `_step_label`, `_type_depth`, `_stage_verbs`, `_detect_registers`, `_fallback`.
 *   **Применение:** `apply_mapping(domain_ast, problem_ast, mapping)` и `rename_plan(gold_plan_text, mapping)`; обратное преобразование — `invert_mapping`.
-*   **Уникальность имён:** `_NameAllocator` + `_fit` / `_sanitize` / `_append_suffix` (лимит `MAX_NAME_LEN = 48`, сохранение `..._step_<N>` ядра).
+*   **Уникальность имён:** `_NameAllocator` + `_fit` / `_sanitize` / `_append_suffix` (лимит `MAX_NAME_LEN = 92`). Коллизии разрешаются словами из `disambiguators` (`_secondary`, `_tertiary`, ...), а не числовыми суффиксами.
+*   **Бизнес-профиль ветки:** `case_qualifier(pack, branch)` детерминированно комбинирует `case_profiles.business_lines` и `case_profiles.service_channels` (32 × 32 = 1024 профиля); при выходе за ёмкость добавляется слово из `alternative_markers`. Шаг именуется глаголом из `case_step_verbs` (`stage_verb`), поэтому `case_k` / `step_n` не нужны.
 *   **Порядок-независимость:** символы выделяются в естественном (natural-sort) порядке, а объекты — сначала канонические, затем альтернативные (`_alt_depth` / `_ordered_objects`). Поэтому перемешивание `:objects` в проблеме не меняет семантические имена.
-*   **Альтернативные/обходные узлы:** хвостовые `_` в исходных именах (`phase_1_branch_1_task_2_`) получают явный маркер `_alt_<depth>` (`..._step_2_alt_1`, `..._close_case_alt_1`) вместо случайного числового суффикса.
+*   **Альтернативные/обходные узлы:** хвостовые `_` в исходных именах (`phase_1_branch_1_task_2_`) получают явный маркер из `alternative_markers` (`..._verify_income_rework`, `..._close_case_rework`) вместо числового `_alt_<depth>`.
 *   **Обработка папки:** `_ground_folder(...)` — читает PDDL + план, строит mapping, пишет themed-файлы, вызывает `validate_instance` и `write_artifacts`.
 *   **Batch:** `discover_instances`, `process_instance`, `run`, `main`, `manifest.csv`.
 *   **Совместимость:** фасад `SemanticMapper`, функция `apply_semantics_and_replan`.
@@ -134,13 +135,25 @@ run_fast_downward(
 Дополнительно: `_lint(mapping, pack)` проверяет префиксы предикатов/действий и суффиксы типов по правилам из пака. `write_artifacts` пишет `mapping.json` и `report.json`.
 
 ### 5.6. `packs/finance_banking_v1.json`
-Версионируемый пак (`pack_id=finance_banking_v1`, `version=1.0.0`). Содержит:
+Версионируемый пак (`pack_id=finance_banking_v1`, `version=2.0.0`). Содержит:
 *   базовые и генерируемые словари (`base_types`, `base_predicates`, `generated_predicates`, `base_actions`, `base_constants`);
 *   стадии, алиасы, лексику сегментов и глаголы шагов;
-*   `naming` — шаблоны имён. Помимо базовых ключей есть опциональные `alternative_*` (`alternative_step_template`, `alternative_open_step`, `alternative_close_step`, `alternative_worker_template`, `alternative_main_template`) для узлов-альтернатив; при их отсутствии используются безопасные значения по умолчанию;
+*   `case_profiles` — бизнес-линии и каналы для профилей веток; `worker_roles`, `capacity_tiers`, `branch_offices` — словари для worker/level/location-объектов; `alternative_markers` — маркеры обходных узлов; `disambiguators` — слова для разрешения коллизий;
+*   `naming` — шаблоны имён (`branch_template = {stage}_case_{case}_{label}`, `worker_template = operator_{worker}_{label}`, `main_template = main_flow_{label}`); числовые плейсхолдеры запрещены валидатором пака;
 *   `lint` — допустимые префиксы/суффиксы и `leak_patterns`;
 *   `source_patterns` — regex для разбора абстрактных имён;
 *   `variable_names` — имена переменных.
+
+Примеры имён после v2.0.0:
+```
+phase_1_branch_1_task_0            -> application_intake_case_retail_branch_open_case
+phase_1_branch_1_task_1            -> application_intake_case_retail_branch_verify_income
+phase_1_branch_2_task_2            -> application_intake_case_sme_branch_check_identity
+phase_2_branch_1_task_1            -> underwriting_review_case_retail_branch_score_credit
+worker_3_step_2                    -> operator_risk_manager_validate
+main_step_7                        -> main_flow_check
+phase_1_branch_1_task_2_           -> application_intake_case_retail_branch_check_identity_rework
+```
 
 ### 5.7. `tests/`
 Запуск:
@@ -149,14 +162,14 @@ run_fast_downward(
 python3 -m unittest discover -s tests -v
 ```
 
-*   `tests/test_semantic_mapper.py` — 11 тестов: typed-list roundtrip, профиль по всем семействам, fallback неизвестных символов, отсутствие утечек на `combo_max`, инъективность, структурная эквивалентность, сохранение длины плана, детерминизм, схема пака, batch-runner + resume, не-фатальность расхождения длины при неоптимальном планировщике.
+*   `tests/test_semantic_mapper.py` — 14 тестов: typed-list roundtrip, профиль по всем семействам, fallback неизвестных символов, отсутствие утечек на `combo_max`, инъективность, структурная эквивалентность, сохранение длины плана, детерминизм, схема пака, batch-runner + resume, не-фатальность расхождения длины при неоптимальном планировщике, отсутствие структурных индексов в шаблонах/именах, покрытие 1024 бизнес-профилей.
 *   `tests/test_benchmark_builder.py` — 7 тестов: сетка 3×3×3 = 27 уникальных слагов, 35 уникальных топологий, наличие всех исходных папок, распределение по семействам, семантика `--only` (точное совпадение / `*`), политика `--verify-planner` (`none` / `sample` / `all` / список).
 *   `tests/test_shuffler.py` — 12 тестов: сохранение структуры, перестановка `:objects`/`:init`, копирование плана, неизменность длины и маппинга, детерминизм по seed, влияние `--domain`, кэш, tree-runner и `--only`.
 *   `tests/test_plan_plausibility.py` — 11 тестов: разбор всех семейств имён, монотонность стадий/шагов по рёбрам, cross-chain, `unknown_*` и проверка длины плана.
 *   `tests/test_semantic_checks.py` — 4 теста P2.3: последовательные шаги, легальный шорткат `2 → 4`, обратный ход и сброс в `step 0`.
 *   `tests/test_pddl_expander_input.py` — 3 теста защиты от пустых/битых `domain.pddl`/`problem.pddl`.
 
-Итого 48 тестов (1 skip, если `output/abstract/combo_max` не сгенерирован).
+Итого 51 тест (1 skip, если `output/abstract/combo_max` не сгенерирован).
 
 ### 5.8. `validation/` (сквозная проверка)
 *   `validation/pipeline_validation.py` — драйвер полного пайплайна: уровни A/B/C, `--workers`, `--limit`, `--only`, `--reuse` (переоценка готовых артефактов), `--skip-optimal/determinism/batch`. Пишет `output/validation/{summary.csv,failures.json,summary.md}`.
@@ -355,7 +368,8 @@ python3 shuffler.py --input output/benchmark/abstract \
 *   **Перемешанный датасет сквозь пайплайн**: по одной задаче на каждую из 35 топологий (конфиг `a15_t07_p08`) — `6/6`, независимая перерешка планировщиком успешна, `unknown = 0`, P2/P3 = 0.
 *   **Plausibility (база 945)**: 138 807 рёбер плана, 0 нарушений порядка стадий, 0 нарушений порядка шагов, 0 `unknown_*`, 0 расхождений длин.
 *   **Plausibility (все валидные задачи вариантов)**: `_shuffled` — 154 задачи / 24 380 рёбер, `_suboptimal` — 154 / 20 596, `_config_3_2_3_4` — 153 / 24 360 (без битой задачи); во всех случаях 0 нарушений и 0 `unknown_*`.
-*   **Читаемость планов**: для `linear`/`chain`/`mesh` порядок веток branch 1 — `application_intake → underwriting_review → disbursement`; в graph/cycles планы остаются в пределах одной стадии (`application_intake_case_N_step_K`); в producer-consumer — `case_operator_N_step_K` с монотонным `K`; в suboptimal исполняются `..._step_1_alt_1 → ..._step_2_alt_1`, а «выдача кредита» не может предшествовать «рассмотрению заявки» по построению проверки.
+*   **Читаемость планов**: для `linear`/`chain`/`mesh` порядок веток branch 1 — `application_intake → underwriting_review → disbursement`; в graph/cycles планы остаются в пределах одной стадии (`application_intake_case_retail_branch_*`); в producer-consumer — `operator_<role>_<verb>` с монотонным шагом; в suboptimal исполняются `..._<verb>_rework → ..._<verb>_rework`, а «выдача кредита» не может предшествовать «рассмотрению заявки» по построению проверки.
+*   **Naming v2 (без чисел)**: пересканированы все 706 исходных `problem.pddl` из четырёх корней; в `mapping.objects` не осталось имён с цифрами, `fallbacks = 0`, максимальная длина имени — 83 (`MAX_NAME_LEN = 92`).
 
 ---
 

@@ -8,6 +8,7 @@ Run from the repository root::
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -20,9 +21,11 @@ if ROOT not in sys.path:
 from pddl_parser import parse_pddl, unparse_pddl
 from semantic_mapper import (
     DEFAULT_PACK_PATH,
+    MAX_NAME_LEN,
     Mapping,
     apply_mapping,
     build_mapping,
+    case_qualifier,
     extract_profile,
     load_pack,
     parse_typed_items,
@@ -170,6 +173,32 @@ class ProfileTests(unittest.TestCase):
             assigned = fallback["assigned"]
             self.assertTrue(assigned.startswith("unknown_"))
             self.assertRegex(assigned, r"^[a-z_][a-z0-9_]*$")
+
+
+class NamingTests(unittest.TestCase):
+    def setUp(self):
+        self.pack = load_pack()
+
+    def test_naming_templates_have_no_structural_indices(self):
+        for key, template in self.pack["naming"].items():
+            for placeholder in ("{branch}", "{step}", "{number}", "{depth}"):
+                self.assertNotIn(placeholder, template, key)
+
+    def test_case_profiles_cover_1024_branches(self):
+        profiles = {case_qualifier(self.pack, branch) for branch in range(1, 1025)}
+        self.assertEqual(len(profiles), 1024)
+
+    def test_task_names_are_digit_free_and_bounded(self):
+        for folder in FAMILY_DIRS:
+            with self.subTest(folder=os.path.relpath(folder, ROOT)):
+                domain, problem, _ = _load_folder(folder)
+                mapping = build_mapping(extract_profile(domain, problem), self.pack)
+                for source, target in mapping.objects.items():
+                    self.assertIsNone(
+                        re.search(r"\d", target),
+                        f"{source} -> {target} still contains a structural index",
+                    )
+                    self.assertLessEqual(len(target), MAX_NAME_LEN, target)
 
 
 class ValidationTests(unittest.TestCase):
