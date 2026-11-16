@@ -3,8 +3,10 @@ import os
 import tempfile
 
 
-def run_fast_downward(domain_file, problem_file, plan_file='sas_plan',
-                      mode='lama-first', planner_dir='downward', timeout=300):
+FALLBACK_MODE = 'eager_greedy([ff()])'
+
+
+def _run_once(domain_file, problem_file, plan_file, mode, planner_dir, timeout):
     # Fast Downward writes auxiliary files (output.sas, output, etc.) into the
     # current working directory. Run every invocation in its own temporary
     # directory so that parallel benchmark generation cannot clobber itself.
@@ -40,12 +42,18 @@ def run_fast_downward(domain_file, problem_file, plan_file='sas_plan',
                 cmd, capture_output=True, text=True, timeout=timeout, cwd=work_dir
             )
     except subprocess.TimeoutExpired as exc:
+        def _text(value):
+            if value is None:
+                return ''
+            if isinstance(value, bytes):
+                return value.decode('utf-8', errors='replace')
+            return value
         return {
             'success': False,
             'plan_content': '',
             'steps': 0,
-            'stdout': exc.stdout or '',
-            'stderr': (exc.stderr or '') + f'\n[TIMEOUT] planner exceeded {timeout}s',
+            'stdout': _text(exc.stdout),
+            'stderr': _text(exc.stderr) + f'\n[TIMEOUT] planner exceeded {timeout}s',
             'timeout': True,
         }
 
@@ -71,3 +79,36 @@ def run_fast_downward(domain_file, problem_file, plan_file='sas_plan',
         'stdout': result.stdout,
         'stderr': result.stderr
     }
+
+
+def run_fast_downward(domain_file, problem_file, plan_file='sas_plan',
+                      mode='lama-first', planner_dir='downward', timeout=300,
+                      fallback_mode=None, fallback_timeout=None):
+    """Run Fast Downward and return ``{success, plan_content, steps, ...}``.
+
+    ``fallback_mode`` is an opt-in safety net for topologies where the
+    landmark heuristic of ``lama-first`` explodes (for example
+    ``experiment_graph/depth_6/node_branches_4_cross_sync_low``, where FF
+    greedy finds the 1364-step plan in ~20 s while LAMA-first needs more than
+    300 s).  The fallback is only attempted when the primary run produced no
+    plan, and it is reported through ``fallback_used``/``primary``.
+    """
+    result = _run_once(
+        domain_file, problem_file, plan_file, mode, planner_dir, timeout
+    )
+    if result.get('success') or not fallback_mode:
+        return result
+
+    primary = {
+        'mode': mode,
+        'success': result.get('success'),
+        'timeout': result.get('timeout', False),
+        'steps': result.get('steps', 0),
+    }
+    fallback = _run_once(
+        domain_file, problem_file, plan_file, fallback_mode, planner_dir,
+        fallback_timeout if fallback_timeout is not None else timeout,
+    )
+    fallback['fallback_used'] = True
+    fallback['primary'] = primary
+    return fallback

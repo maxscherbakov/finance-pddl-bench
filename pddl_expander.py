@@ -2,7 +2,7 @@ import os
 import copy
 import random
 
-from downward_utils import run_fast_downward
+from downward_utils import run_fast_downward, FALLBACK_MODE
 from pddl_parser import (
     parse_pddl,
     unparse_pddl,
@@ -597,7 +597,7 @@ class PDDLExpander:
 # ==========================================
 # 3. Пайплайн запуска
 # ==========================================
-def process_task_folder(input_folder, output_folder, targets, planner_dir='downward', seed=42, suffix='common', debug=False, planner_timeout=300):
+def process_task_folder(input_folder, output_folder, targets, planner_dir='downward', seed=42, suffix='common', debug=False, planner_timeout=300, planner_fallback=FALLBACK_MODE):
     # Фиксируем сид для 100% воспроизводимости бенчмарка
     random.seed(seed)
     output_folder = os.path.join(output_folder, suffix)
@@ -631,7 +631,8 @@ def process_task_folder(input_folder, output_folder, targets, planner_dir='downw
         plan_file=out_plan, 
         mode='lama-first',
         planner_dir=planner_dir,
-        timeout=planner_timeout
+        timeout=planner_timeout,
+        fallback_mode=planner_fallback,
     )
     
     if result['success']:

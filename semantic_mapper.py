@@ -1182,7 +1182,7 @@ def _ground_folder(
 
     planner_result: Optional[Dict[str, Any]] = None
     if not plan_text and planner_on_missing_plan:
-        from downward_utils import run_fast_downward
+        from downward_utils import run_fast_downward, FALLBACK_MODE
 
         planner_result = run_fast_downward(
             domain_file=os.path.join(output_dir, "domain.pddl"),
@@ -1190,6 +1190,7 @@ def _ground_folder(
             plan_file=os.path.join(output_dir, "planner_plan.txt"),
             mode="lama-first",
             planner_dir=planner_dir,
+            fallback_mode=FALLBACK_MODE,
         )
 
     from semantic_validate import validate_instance, write_artifacts

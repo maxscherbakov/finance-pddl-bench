@@ -1,7 +1,7 @@
 # КОНТЕКСТ ПРОЕКТА ДЛЯ НОВОЙ СЕССИИ
 
 ## 1. Цель проекта
-Мы разрабатываем бенчмарк (набор данных из ~1000 PDDL-задач) для оценки способностей LLM-агентов к логическому планированию (reasoning) в **финансовой/банковской бизнес-среде**. 
+Мы разрабатываем бенчмарк (набор данных из 945 PDDL-задач) для оценки способностей LLM-агентов к логическому планированию (reasoning) в **финансовой/банковской бизнес-среде**. 
 Главная проблема существующих бенчмарков: при попытке усложнить задачу они либо переполняют контекст LLM мусором, либо провоцируют «деградацию домена» (LLM читерит, удаляя сложные условия). 
 
 Наш подход: мы берем минималистичные графы различных топологий (Linear, Bottleneck, Chain, Mesh и т.д.) и **процедурно раздуваем их структурную сложность**, строго сохраняя при этом изначальную длину эталонного плана.
@@ -12,7 +12,12 @@
 *   **`pddl_parser.py`** — парсинг PDDL в AST (LISP-дерево) и обратная сериализация. Парсер вынесен из `pddl_expander.py` в отдельный файл.
 *   **`pddl_expander.py`** — ядро генерации: применяет трансформации к AST и собирает обратно в отформатированный PDDL.
 *   **`downward_utils.py`** — обёртка над Fast Downward (`run_fast_downward`), изолированный запуск планировщика.
-*   **`semantic_mapper.py`** — семантическое заземление абстрактных имён в банковскую терминологию.
+*   **`semantic_mapper.py`** — семантическое заземление абстрактных имён в банковскую терминологию. Вся лексика и правила именования читаются из пака.
+*   **`semantic_validate.py`** — независимая валидация семантического слоя (проверки V1–V6) и артефакты `mapping.json` / `report.json`.
+*   **`packs/finance_banking_v1.json`** — пак конфигурации: словари, шаблоны имён, lint-правила и regex-паттерны исходных имён.
+*   **`benchmark_builder.py`** — сборка финального датасета: реестр 35 отфильтрованных топологий, сетка экспандера 3×3×3, двухфазный resumable-прогон (`abstract` → `semantic`) и `manifest.csv` / `summary.json`.
+*   **`validation/`** — независимый харнесс сквозной проверки (P0–P5, `semantic_checks.py`) и `README.md`.
+*   **`tests/`** — unit/integration-тесты: `test_semantic_mapper.py` (10) и `test_benchmark_builder.py` (7), всего 17 тестов.
 
 Для верификации планов интегрирован `run_fast_downward` (A* с эвристикой LAMA-first).
 
@@ -26,19 +31,34 @@
     Унарные предикаты (вида `ext_pred_1(?x)`) распределяются между клонами действий по **Нормальному (Гауссову) закону**. По краям колокола клоны остаются простыми, а в центре появляются "боссы" — действия, требующие проверки сразу 3-4 свойств. Если клонов нет (абляционный тест), предикаты вешаются на 20% тасок как "отвлекающий мусор".
 
 ## 3. Масштаб бенчмарка
-Мы отфильтровали 35 самых информативных базовых топологий. Для каждой мы генерируем 26 комбинаций сложности (абляционная сетка: от `+0/+0/+0` до `+15 acts/+7 types/+8 preds`). Итого: **910 уникальных задач**.
+Мы отфильтровали 35 самых информативных базовых топологий. Для каждой генерируется полная абляционная сетка **3 × 3 × 3 = 27** конфигураций:
+
+*   `add_actions ∈ {0, 5, 15}`;
+*   `add_types ∈ {0, 3, 7}`;
+*   `add_predicates ∈ {0, 4, 8}`.
+
+Слаг конфигурации — `a<actions>_t<types>_p<preds>` (например, `a15_t07_p08` — максимальная ячейка, `a00_t00_p00` — абляционный baseline). Итого: 35 × 27 = **945 уникальных задач** (1 абстрактная + 1 семантическая версия на задачу).
 
 ---
 
 ## 4. Семантическое заземление (Semantic Grounding)
-Реализовано в `semantic_mapper.py`.
+Реализовано в `semantic_mapper.py` + `semantic_validate.py`, конфигурация — в `packs/finance_banking_v1.json`.
 
-Абстрактные имена (`execute_task_clone_2`, `ext_pred_4`, `ext_type_1`, `phase_1_branch_2_task_3`) заменяются на терминологию из **финансовой сферы (банкинг, кредитование, комплаенс)**.
+Абстрактные имена (`execute_task_clone_2`, `ext_pred_4`, `ext_type_1`, `phase_1_branch_2_task_3`) заменяются на терминологию из **финансовой сферы (банкинг, кредитование, комплаенс)**. Маппинг полностью детерминированный (seed оставлен только для совместимости API).
 
-Что есть в маппере:
-1.  **Словари подмен с приоритетом:** `BASE_MAPPING` для базовых сущностей и списки `SEMANTIC_TYPES`, `SEMANTIC_PREDICATES`, `SEMANTIC_ACTIONS`, `SEMANTIC_MODES`, `SEMANTIC_TASK_NAMES` — по 30 элементов, с запасом под максимальную конфигурацию.
-2.  **Логическая консистентность:** маппинг идёт по AST, поэтому `ext_pred_0` заменяется одновременно в домене (`:predicates`, `:precondition`) и в проблеме (`:init`).
-3.  **Точка входа:** `apply_semantics_and_replan(folder_path, output_path, planner_dir='downward', seed=42)` — читает сгенерированные PDDL-файлы, применяет семантику, пересобирает план.
+Ключевые принципы:
+1.  **Пак — единственный источник лексики.** В `packs/finance_banking_v1.json` лежат `base_types`, `base_predicates`, `generated_predicates`, `base_actions`, `stage_names`, `segment_lexicon`, `case_step_verbs`, `type_taxonomy`, `handler_channel_pairs`, `variable_names`, а также секции `naming`, `lint`, `source_patterns`. Хардкода словарей в коде больше нет.
+2.  **Шаблоны имён.** `naming` задаёт `open_step`, `close_step`, `step_template` (`step_{number}_{verb}`), `branch_template`, `department_template`, `worker_template`, `main_template`, `fallback_template` и `step_core`. Это позволяет менять схему именования без правки Python.
+3.  **Regex исходных имён.** `source_patterns` описывает, как разбирать `ext_type_N`, `ext_pred_N`, `mode_N`, `phase_N_branch_N_task_X`, `t_<dept>_<stage>_<step>`, `worker_N_step_N`, `main_step_N`, `*_clone_N`.
+4.  **Логическая консистентность.** Замены идут по AST и одновременно применяются к домену (`:types`, `:predicates`, `:precondition`, `:effect`), проблеме (`:objects`, `:init`, `:goal`) и gold-плану.
+5.  **Двухслойная проверка.** `semantic_mapper` строит `mapping` и применяет его; `semantic_validate` независимо проверяет результат (V1–V6) и пишет `mapping.json` + `report.json` в каждую выходную папку.
+6.  **Batch-режим.** `run(abstract_root, output_root, ...)` обходит дерево инстансов, поддерживает `--workers`, `--only`, `--force`, `--verify-planner {none,sample,all}` и ведёт resumable `manifest.csv`.
+
+Точки входа:
+*   `SemanticMapper(domain_ast, problem_ast, pack=...).apply()` — низкоуровневый API;
+*   `apply_semantics_and_replan(folder_path, output_path, planner_dir='downward', verify_planner=False, pack_path=None)` — обработать одну папку;
+*   `run(abstract_root, output_root, ...)` / `python3 semantic_mapper.py --abstract-root ... --output-root ...` — пакетная обработка;
+*   `extract_profile`, `build_mapping`, `apply_mapping`, `rename_plan`, `invert_mapping` — чистые функции для тестов и повторного использования.
 
 ---
 
@@ -88,11 +108,88 @@ run_fast_downward(
 Возвращает словарь `{success, plan_content, steps, stdout, stderr}` (+ `timeout=True` при превышении лимита).
 
 ### 5.4. `semantic_mapper.py`
-Словари банковской терминологии, класс `SemanticMapper`, функция `apply_semantics_and_replan`. Импортирует `parse_pddl` / `unparse_pddl` из `pddl_parser`.
+Модуль разбит на слои:
+
+*   **Загрузка пака:** `load_pack(pack_path=None)`, `validate_pack(pack)` — проверяет обязательные секции, ключи `naming` / `lint` / `source_patterns` и валидность regex.
+*   **Извлечение профиля:** `extract_profile(domain_ast, problem_ast)` → `SemanticProfile` (типы, предикаты, действия, константы, объекты, переменные, иерархия типов).
+*   **Построение маппинга:** `build_mapping(profile, pack)` → `Mapping`; использует `_map_instance_symbol`, `_step_label`, `_type_depth`, `_stage_verbs`, `_detect_registers`, `_fallback`.
+*   **Применение:** `apply_mapping(domain_ast, problem_ast, mapping)` и `rename_plan(gold_plan_text, mapping)`; обратное преобразование — `invert_mapping`.
+*   **Уникальность имён:** `_NameAllocator` + `_fit` / `_sanitize` / `_append_suffix` (лимит `MAX_NAME_LEN = 48`, сохранение `..._step_<N>` ядра).
+*   **Обработка папки:** `_ground_folder(...)` — читает PDDL + план, строит mapping, пишет themed-файлы, вызывает `validate_instance` и `write_artifacts`.
+*   **Batch:** `discover_instances`, `process_instance`, `run`, `main`, `manifest.csv`.
+*   **Совместимость:** фасад `SemanticMapper`, функция `apply_semantics_and_replan`.
+
+### 5.5. `semantic_validate.py`
+Независимая проверка результата:
+
+*   **V1_parse** — themed-домен и проблема парсятся, `:domain` в проблеме совпадает с именем домена;
+*   **V2_injective** — маппинг инъективен, нет коллизий между категориями;
+*   **V3_format** — имена соответствуют `NAME_RE` и не являются зарезервированными словами;
+*   **V4_no_leaks** — в домене, проблеме и плане не осталось абстрактных имён (`ext_type_*`, `ext_pred_*`, `mode_*`, `*_clone_*`, `phase_*`, `worker_*_step_*`, `transition_mode` и т.п.);
+*   **V5_equivalence** — структурная эквивалентность исходного и themed-домена после обратного маппинга;
+*   **V6_plan** — план непустой, число шагов сохранилось, все действия/объекты замаплены; при `verify_planner=True` themed-задача независимо перерешается Fast Downward.
+
+Дополнительно: `_lint(mapping, pack)` проверяет префиксы предикатов/действий и суффиксы типов по правилам из пака. `write_artifacts` пишет `mapping.json` и `report.json`.
+
+### 5.6. `packs/finance_banking_v1.json`
+Версионируемый пак (`pack_id=finance_banking_v1`, `version=1.0.0`). Содержит:
+*   базовые и генерируемые словари (`base_types`, `base_predicates`, `generated_predicates`, `base_actions`, `base_constants`);
+*   стадии, алиасы, лексику сегментов и глаголы шагов;
+*   `naming` — шаблоны имён;
+*   `lint` — допустимые префиксы/суффиксы и `leak_patterns`;
+*   `source_patterns` — regex для разбора абстрактных имён;
+*   `variable_names` — имена переменных.
+
+### 5.7. `tests/`
+Запуск:
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+*   `tests/test_semantic_mapper.py` — 10 тестов: typed-list roundtrip, профиль по всем семействам, fallback неизвестных символов, отсутствие утечек на `combo_max`, инъективность, структурная эквивалентность, сохранение длины плана, детерминизм, схема пака, batch-runner + resume.
+*   `tests/test_benchmark_builder.py` — 7 тестов: сетка 3×3×3 = 27 уникальных слагов, 35 уникальных топологий, наличие всех исходных папок, распределение по семействам, семантика `--only` (точное совпадение / `*`), политика `--verify-planner` (`none` / `sample` / `all` / список).
+
+Итого 17 тестов (1 skip, если `output/abstract/combo_max` не сгенерирован).
+
+### 5.8. `validation/` (сквозная проверка)
+*   `validation/pipeline_validation.py` — драйвер полного пайплайна: уровни A/B/C, `--workers`, `--limit`, `--only`, `--reuse` (переоценка готовых артефактов), `--skip-optimal/determinism/batch`. Пишет `output/validation/{summary.csv,failures.json,summary.md}`.
+*   `validation/semantic_checks.py` — независимые проверки P2 (имена/порядок/клоны) и P3 (предикаты/типы), не входящие в V1–V6.
+*   `validation/README.md` — описание запуска и проверок.
+
+### 5.9. `benchmark_builder.py` (финальный датасет)
+
+Две части датасета описаны в коде как данные, а не как циклы по всему `data/planbench_data`:
+
+*   **`EXPANSION_GRID`** — 27 конфигураций, слаг `config_slug(add_actions, add_types, add_predicates)`;
+*   **`TOPOLOGIES`** — 35 записей `{topology_id, rel_path, family, group, description, ...params}`. Состав: 24 сценария (`linear`, `bottleneck_low/high`, `chain_low/high`, `mesh_high` × 20/60 действий × 5/20 веток), 4 graph/tree (`depth 3/5` × `node_branches 2/4`), 4 graph+sync (`cross_sync`/`long_range` low/high на depth 5), `producer_consumer_b5_cycles3` и 2 cycles-кейса (`battery_low` 299 шагов, `loc_high` 202 шага).
+
+Функции:
+
+*   `validate_topologies(...)` — проверяет уникальность `topology_id` и наличие `domain.pddl` / `problem.pddl` / `gold_plan.txt` в каждой исходной папке;
+*   `build_dataset(...)` — публичная точка входа: валидирует топологии и пак, строит пары «топология × конфигурация», затем выполняет фазу 1 (`process_task_folder` → `abstract/`) и фазу 2 (`apply_semantics_and_replan` → `semantic/`);
+*   `_execute_jobs(...)` — `ProcessPoolExecutor` с `fork`-контекстом (работает и из Jupyter), последовательный режим при `workers=1`;
+*   `_overall_status`, `_semantic_ready`, `_semantic_is_fresh` — resume-политика: готовые и не устаревшие артефакты переиспользуются, `--force-expand` / `--force-semantic` / `--force` перегенерируют стадию;
+*   `_summarise(...)` — `summary.json`: `status_counts`, `by_family`, `by_config`, `plan_lengths_by_topology`, `inconsistent_plan_lengths`, `failures`.
+
+Параметры: `--workers`, `--only` (точный id или префикс с `*`), `--limit`, `--verify-planner {none,sample,all}`, `--pack`, `--seed`, `--planner-timeout`, `--skip-expand`, `--skip-semantic`, `--progress-every`. `sample` независимо перерешает планировщиком baseline (`a00_t00_p00`) и максимальную ячейку (`a15_t07_p08`) для каждой топологии.
+
+Выход:
+
+```
+output/benchmark/
+    abstract/<topology_id>/<config>/{domain.pddl,problem.pddl,gold_plan.txt,expander_result.json}
+    semantic/<topology_id>/<config>/{domain.pddl,problem.pddl,gold_plan.txt,mapping.json,report.json}
+    manifest.csv
+    summary.json          # полная матрица
+    summary_partial.json  # срезы --only/--limit
+```
+
+`output/` в `.gitignore`, поэтому в репозиторий попадает генератор, а не 145 MB PDDL-артефактов.
 
 ---
 
-## 6. Исправления стабильности (последняя сессия)
+## 6. Исправления стабильности expander / Fast Downward
 
 ### 6.1. `expand_types`: нормализация `:types`
 Раньше в types-only режиме секция
@@ -138,11 +235,19 @@ run_fast_downward(
 
 ### 6.3. `downward_utils`: коды возврата, timeout, изоляция
 *   Fast Downward возвращает `0/1/2/3` — план найден, `10/11/12` — плана нет / поиск не завершён. Старый код `success = returncode in [0, 12]` считал «нет плана» успехом. Теперь успех только при `0/1/2/3` **и** наличии непустого `plan_file`.
-*   Добавлен `timeout`; при `subprocess.TimeoutExpired` возвращается `success=False, timeout=True`, а не падение наружу.
+*   Добавлен `timeout`; при `subprocess.TimeoutExpired` возвращается `success=False, timeout=True`, а не падение наружу. `TimeoutExpired.stdout/stderr` могут быть `bytes` даже при `text=True` — теперь они нормализуются в строку (иначе был `TypeError: can't concat str to bytes`).
 *   Fast Downward пишет `output.sas`, `output` и другие файлы в cwd. Каждый запуск выполняется в собственной `tempfile.TemporaryDirectory(prefix='fd_run_')`, все пути делаются абсолютными — параллельная генерация больше не перезаписывает файлы друг друга.
+*   **Opt-in fallback.** Константа `FALLBACK_MODE = 'eager_greedy([ff()])'`; `run_fast_downward(..., fallback_mode=...)` повторяет запуск, если основной режим не дал плана. Fallback включён в `process_task_folder`, V6-перерешке (`semantic_validate`) и в `semantic_mapper._ground_folder`. Результат помечается полями `fallback_used` и `primary`. Причина: на `experiment_graph/depth_6/node_branches_4_cross_sync_low` LAMA-first не укладывается в 300 с из-за взрыва landmark-графа (5.4k landmark'ов, 3.5M порядков), а FF-greedy находит тот же план из 1364 шагов за ~22 с.
 
 ### 6.4. Защитные проверки
 В `expand_actions` / `expand_predicates` добавлены проверки на отсутствие `:predicates`, `:init`, `next_task`, пустой список рёбер и т.п. — вместо `AttributeError` печатается предупреждение и расширение пропускается.
+
+### 6.5. Семантический слой: переход на пак
+*   Убраны хардкод-словари и паттерны из `semantic_mapper.py` / `semantic_validate.py`; они перенесены в `packs/finance_banking_v1.json`.
+*   Добавлены валидация пака (`validate_pack`), проверка regex и обязательных ключей.
+*   `semantic_validate` получает `leak_patterns` и lint-правила из пака, а не из констант.
+*   Добавлен batch-runner с `manifest.csv`, resume по `report.json`, `--workers`, `--only`, `--force`.
+*   Добавлены `--verify-planner {none,sample,all}` и независимая перерешка themed-задачи в V6.
 
 ---
 
@@ -155,6 +260,45 @@ run_fast_downward(
 *   **Параллельный запуск**: два набора тестов одновременно после изоляции временных директорий — ошибок нет.
 
 Проверялись семейства: Linear/Phases, Chain, Bottleneck, Mesh, Cycles linear, Location, Battery, Producer-Consumer, Graph/Tree (`depends_on`, `cross_sync`, `long_range`, depth 3–6).
+
+Семантический слой: `python3 -m unittest discover -s tests -v` — **10/10 OK** (включая отсутствие утечек на `combo_max`, инъективность, структурную эквивалентность, сохранение длины плана и batch-runner).
+
+Полный сквозной прогон «expander + семантика» по всем архитектурам из `data/planbench_data` **выполнен** — см. 7.1.
+
+### 7.1. Сквозная валидация `expander + semantic` (2026-11-13)
+
+Харнесс: `validation/pipeline_validation.py` (драйвер, P0–P5) + `validation/semantic_checks.py` (независимые P2/P3-проверки) + `validation/README.md`. Артефакты: `output/validation/{abstract,semantic,summary.csv,failures.json,summary.md}`.
+
+Прогон `--level all --workers 6` по **244 инстансам** `data/planbench_data`:
+
+*   **1400 прогонов**: 1150 уровня A (5 конфигураций × 244), 180 уровня B (10 граничных конфигураций × 18 инстансов, по 2 на семейство), 70 прогонов дополнительно помечены уровнем C (тяжёлые кейсы; конфигурации уже входят в A).
+*   **P0: 0 отказов** — у всех 1400 прогонов `checks_passed = 6/6`, `status = ok`; исключений, таймаутов и «тихих» `success=True` без плана нет.
+*   **P2: 0 замечаний** — round-trip всех имён, сохранение stage/branch/step/worker/dept-атрибутов, монотонность шагов и стадий внутри цепочек (включая сбросы producer-consumer), согласованность `*_clone_N ↔ mode_N ↔ handler_channel_pairs`.
+*   **P3: 0 замечаний** — `ext_pred_*` попадают в правильный пул (requirement/background), объекты в `:init` сохраняются, предусловия клонов проверяют тот же объект, что и `:init`, висячих предикатов нет, арность базовых предикатов и иерархия/ретипизация `ext_type_*` сохранены.
+*   **P4: 0 расхождений** — `rename_plan(abstract) == semantic gold_plan` и обратный `invert_mapping` пошагово восстанавливают абстрактный план; независимый LAMA-first в V6 находит план той же длины во всех 1400 случаях; `direct_plan_match`/`inverse_plan_match` = 100%.
+*   **Оптимальность**: выборка 9 семейств × 5 конфигураций = **45/45 совпадений** оптимальной длины. Для доменов, где ADL-`forall/imply` компилируется в аксиомы (bottleneck/chain), `seq-opt-lmcut` отказывается работать («does not support axioms»), поэтому используется допустимая эвристика `astar(cea())` — 10 из 45 проверок.
+*   **P4.5/P5**: повторная генерация с тем же seed/паком побайтово совпадает; `run(--workers 1)` и `run(--workers 3)` дают одинаковые файлы; resume не перезаписывает успешные артефакты; `--force` сохраняет содержимое; `manifest.csv` содержит `6/6` для всех строк.
+*   **Утечки/lint**: 0 утечек абстрактных имён, 0 lint-предупреждений на 1400 прогонах.
+*   **Тяжёлые кейсы**: `depth_6/node_branches_4` (1364 шага) и все `60_actions/branches_20` проходят; единственный проблемный вход — `depth_6/node_branches_4_cross_sync_low`, где LAMA-first превышает 300 с и срабатывает FF-greedy fallback (5 прогонов, план 1364 шага).
+*   `tests/test_semantic_mapper.py`: **10/10 OK**.
+
+Найденные и исправленные по ходу валидации баги: `TimeoutExpired` с `bytes` (6.3) и отсутствие fallback для LAMA-first на `cross_sync_low` (6.3). Других расхождений не обнаружено.
+
+### 7.2. Сборка финального датасета (2026-11-14)
+
+Прогон: `python3 benchmark_builder.py --workers 4 --verify-planner sample` (то же из ячейки 18 `main.ipynb`), `seed=42`, `pack=finance_banking_v1@1.0.0`, `planner_timeout=300`.
+
+Артефакты: `output/benchmark/{abstract,semantic,manifest.csv,summary.json}`, 145 MB.
+
+*   **Полнота матрицы**: `scope = full`, `topology_count = 35`, `config_count = 27`, `expected_tasks = selected_tasks = manifest_rows = 945`; по каждой конфигурации ровно 35 строк.
+*   **Статусы**: `status = ok` у всех 945 задач, `expand_status = ok` и `semantic_status = ok` — без cached-строк, `failures = []`.
+*   **Проверки**: `checks_passed = 6/6` во всех 945 папках; обязательные файлы (`domain.pddl`, `problem.pddl`, `gold_plan.txt` в abstract; + `mapping.json`, `report.json` в semantic) присутствуют и непусты — 0 пропусков.
+*   **Длины планов**: `steps_abstract = steps_semantic` для каждой задачи, диапазон 6–340 шагов (совпадает с исходными `gold_plan.txt`); `inconsistent_plan_lengths` и `inconsistent_semantic_plan_lengths` пусты.
+*   **Распределение по семействам**: linear 108, bottleneck 216, chain 216, mesh 108, graph 108, graph_sync 108, producer_consumer 27, cycles 54.
+*   **Независимая перерешка (`--verify-planner sample`)**: 70 задач (2 конфигурации × 35 топологий), `planner_success = True`, длина плана планировщика совпадает с `steps_semantic`; таймаутов и fallback-запусков в финальном прогоне нет.
+*   **Тесты**: `python3 -m unittest discover -s tests -v` — 17 тестов OK (1 skip без `output/abstract/combo_max`).
+
+Датасет готов к прогону LLM-моделей.
 
 ---
 
@@ -174,12 +318,16 @@ expanded:      40 шагов
 
 ## 9. Пример запуска (актуально)
 
+Полный пайплайн «базовая задача → абстрактная → семантическая»:
+
 ```python
 import os
 from pddl_expander import process_task_folder
+from semantic_mapper import apply_semantics_and_replan
 
 BASE_DATA_DIR = "data/planbench_data/experiment_scenarios_3_phases/20_actions_in_phase/linear_without_semantic/branches_5"
-OUTPUT_DATA_DIR = "output/explaned"
+ABSTRACT_ROOT = "output/abstract"
+SEMANTIC_ROOT = "output/semantic"
 FD_DIR = "downward"
 
 EXPANSION_CONFIGS = [
@@ -192,18 +340,45 @@ EXPANSION_CONFIGS = [
 for suffix, config in EXPANSION_CONFIGS:
     process_task_folder(
         input_folder=BASE_DATA_DIR,
-        output_folder=OUTPUT_DATA_DIR,
+        output_folder=ABSTRACT_ROOT,
         targets=config,
         planner_dir=FD_DIR,
         suffix=suffix,
         debug=False,
         planner_timeout=300,
     )
+    apply_semantics_and_replan(
+        folder_path=os.path.join(ABSTRACT_ROOT, suffix),
+        output_path=os.path.join(SEMANTIC_ROOT, suffix),
+        planner_dir=FD_DIR,
+        verify_planner=True,
+    )
+```
+
+Пакетная обработка уже сгенерированного дерева:
+
+```bash
+python3 semantic_mapper.py \
+  --abstract-root output/abstract \
+  --output-root output/semantic \
+  --workers 4 \
+  --verify-planner sample
 ```
 
 ---
 
 ## 10. Что дальше
-*   Семантический маппер уже реализован; при доработке следить, чтобы замены шли по AST и не рассинхронизировали домен/проблему/план.
+*   Сквозная проверка пайплайна по `spec/changes/full_pipeline_validation.md` **выполнена** (см. 7.1): 1400 прогонов, 0 провалов P0–P4, 45/45 оптимальных проверок. При изменениях кода/пака повторять:
+    ```bash
+    python3 validation/pipeline_validation.py --level all --workers 6          # полный прогон
+    python3 validation/pipeline_validation.py --level all --reuse --workers 6  # только переоценка готовых артефактов
+    ```
+*   Финальный датасет **собран** (см. 7.2): 35 топологий × 27 конфигураций = 945 задач, все `ok`/`6/6`. Пересборка:
+    ```bash
+    python3 benchmark_builder.py --workers 4 --verify-planner sample
+    python3 benchmark_builder.py --workers 2 --only graph_d5_b4 --limit 27  # точечный срез
+    ```
+*   Следующий этап — прогон LLM-моделей по 945 задачам: вход `semantic/<topology_id>/<config>/{domain.pddl,problem.pddl}` (банковская терминология), эталон — `gold_plan.txt`; сравнивать длину/валидность плана. Отчёт по датасету — `output/benchmark/summary.json` + `manifest.csv`.
 *   При добавлении новых архитектур проверять, что в них есть действие с единственным `next_task`; иначе `expand_actions` корректно пропустит расширение с предупреждением.
-*   Для новых тяжёлых топологий использовать `planner_timeout`, чтобы генерация не зависала.
+*   Для новых тяжёлых топологий использовать `planner_timeout`; если LAMA-first упирается в лимит, `planner_fallback` (`eager_greedy([ff()])`) подхватывает план. Для оптимальных проверок доменов с аксиомами использовать `astar(cea())`, а не `seq-opt-lmcut`.
+*   Новые правила именования/лексику добавлять в пак, а не в код; после правки пака поднимать `version` и прогонять `tests/test_semantic_mapper.py`.

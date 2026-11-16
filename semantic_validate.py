@@ -240,7 +240,7 @@ def _check_v6_plan(
         return _failed(details)
 
     if verify_planner:
-        from downward_utils import run_fast_downward
+        from downward_utils import run_fast_downward, FALLBACK_MODE
 
         with tempfile.TemporaryDirectory(prefix="semantic_verify_") as tmp:
             plan_path = os.path.join(tmp, "sas_plan")
@@ -250,6 +250,7 @@ def _check_v6_plan(
                 plan_file=plan_path,
                 mode="lama-first",
                 planner_dir=planner_dir,
+                fallback_mode=FALLBACK_MODE,
             )
             details["planner"] = {
                 "success": result.get("success"),
