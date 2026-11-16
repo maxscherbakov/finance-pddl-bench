@@ -268,7 +268,12 @@
     "department_template": "{department}_{stage}_{label}",
     "worker_template": "case_operator_{worker}_step_{step}{suffix}",
     "main_template": "main_flow_step_{step}{suffix}",
-    "fallback_template": "unknown_{category}_{n}"
+    "fallback_template": "unknown_{category}_{n}",
+    "alternative_step_template": "step_{number}_alt_{depth}",
+    "alternative_open_step": "open_case_alt_{depth}",
+    "alternative_close_step": "close_case_alt_{depth}",
+    "alternative_worker_template": "case_operator_{worker}_step_{step}_alt_{depth}",
+    "alternative_main_template": "main_flow_step_{step}_alt_{depth}"
   },
 
   "lint": {

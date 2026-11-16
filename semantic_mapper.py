@@ -624,24 +624,68 @@ def _stage_verbs(pack: Dict[str, Any], stage: str) -> List[str]:
     return verbs
 
 
+def _alt_depth(name: str) -> int:
+    """Number of trailing underscores (0 for canonical symbols).
+
+    Alternative / detour / dead-end nodes added by the upstream datasets keep
+    the canonical name with one or more trailing underscores
+    (``phase_1_branch_1_task_2_``).  The depth identifies the alternative.
+    """
+    return len(name) - len(name.rstrip("_"))
+
+
+def _natural_key(name: str) -> tuple:
+    """Sort key where numeric segments compare numerically (2 < 10)."""
+    parts = re.split(r"(\d+)", name)
+    return tuple(
+        (0, int(part)) if part.isdigit() else (1, part) for part in parts
+    )
+
+
+def _ordered_symbols(names: Iterable[str]) -> List[str]:
+    """Stable, presentation-order independent allocation order."""
+    return sorted(names, key=_natural_key)
+
+
+def _ordered_objects(names: Iterable[str]) -> List[str]:
+    """Canonical objects before their alternatives, then by natural name.
+
+    This keeps the clean semantic name on the canonical node no matter how the
+    source ``:objects`` section is ordered (the ``*_shuffled`` datasets permute
+    it), and gives alternatives a deterministic ``alt`` marker instead.
+    """
+    return sorted(names, key=lambda name: (_alt_depth(name), _natural_key(name)))
+
+
 def _step_label(
     pack: Dict[str, Any],
     stage: str,
     token: str,
     patterns: Optional[Dict[str, str]] = None,
+    depth: int = 0,
 ) -> str:
     naming = _naming(pack)
     patterns = patterns or _source_patterns(pack)
     if token == "start":
+        if depth:
+            return naming.get("alternative_open_step", "open_case_alt_{depth}").format(depth=depth)
         return naming["open_step"]
     if token == "end":
+        if depth:
+            return naming.get("alternative_close_step", "close_case_alt_{depth}").format(depth=depth)
         return naming["close_step"]
     match = re.match(patterns["step_token"], token)
     if not match:
         return _sanitize(token)
     number = int(match.group(1))
     if number == 0:
+        if depth:
+            return naming.get("alternative_open_step", "open_case_alt_{depth}").format(depth=depth)
         return naming["step_template"].format(number=0, verb=naming["open_step"])
+    if depth:
+        return naming.get(
+            "alternative_step_template", "step_{number}_alt_{depth}"
+        ).format(number=number, depth=depth)
     verbs = _stage_verbs(pack, stage)
     if not verbs:
         return naming["step_bare_template"].format(number=number)
@@ -671,6 +715,7 @@ def _map_instance_symbol(
     naming = _naming(pack)
     patterns = _source_patterns(pack)
     base = name.rstrip("_")
+    depth = _alt_depth(name)
 
     if base in pack.get("base_constants", {}):
         return pack["base_constants"][base]
@@ -690,7 +735,7 @@ def _map_instance_symbol(
         else:
             stage = stage_names[-1]
         branch = int(family_a.group(2))
-        label = _step_label(pack, stage, family_a.group(3), patterns)
+        label = _step_label(pack, stage, family_a.group(3), patterns, depth)
         return naming["branch_template"].format(
             stage=stage, branch=branch, label=label
         )
@@ -700,7 +745,7 @@ def _map_instance_symbol(
         dept_raw = family_b.group(1)
         dept = pack["segment_lexicon"].get(dept_raw, dept_raw)
         stage = pack["stage_aliases"].get(family_b.group(2), family_b.group(2))
-        label = _step_label(pack, stage, family_b.group(3), patterns)
+        label = _step_label(pack, stage, family_b.group(3), patterns, depth)
         return naming["department_template"].format(
             department=dept, stage=stage, label=label
         )
@@ -708,6 +753,11 @@ def _map_instance_symbol(
     worker = re.match(patterns["worker_step"], base)
     if worker:
         number = int(worker.group(2))
+        if depth:
+            return naming.get(
+                "alternative_worker_template",
+                "case_operator_{worker}_step_{step}_alt_{depth}",
+            ).format(worker=int(worker.group(1)), step=number, depth=depth)
         if number == 0:
             suffix = "_" + naming["open_step"]
         else:
@@ -721,6 +771,11 @@ def _map_instance_symbol(
     main = re.match(patterns["main_step"], base)
     if main:
         number = int(main.group(1))
+        if depth:
+            return naming.get(
+                "alternative_main_template",
+                "main_flow_step_{step}_alt_{depth}",
+            ).format(step=number, depth=depth)
         if number == 0:
             suffix = "_" + naming["open_step"]
         else:
@@ -812,7 +867,7 @@ def build_mapping(profile: SemanticProfile, pack: Dict[str, Any]) -> Mapping:
 
     # L1: types
     ext_type_counters: Dict[int, int] = {}
-    for name, parent in profile.types.items():
+    for name in _ordered_symbols(profile.types):
         if name in pack["base_types"]:
             candidate = pack["base_types"][name]
         elif re.match(patterns["ext_type"], name):
@@ -839,7 +894,7 @@ def build_mapping(profile: SemanticProfile, pack: Dict[str, Any]) -> Mapping:
     registers = _detect_registers(profile, patterns["ext_pred"])
     mapping.predicate_registers = registers
     register_counters = {"requirement": 0, "background": 0}
-    for name in profile.predicates:
+    for name in _ordered_symbols(profile.predicates):
         if name in pack["base_predicates"]:
             candidate = pack["base_predicates"][name]
         elif name in pack["generated_predicates"]:
@@ -864,7 +919,7 @@ def build_mapping(profile: SemanticProfile, pack: Dict[str, Any]) -> Mapping:
 
     # L3: actions
     pairs = pack["handler_channel_pairs"]
-    for name in profile.actions:
+    for name in _ordered_symbols(profile.actions):
         if name in pack["base_actions"]:
             candidate = pack["base_actions"][name]
         else:
@@ -895,20 +950,20 @@ def build_mapping(profile: SemanticProfile, pack: Dict[str, Any]) -> Mapping:
         mapping.actions[name] = alloc.take("actions", candidate)
 
     # L4: constants, then objects
-    for name in profile.constants:
+    for name in _ordered_symbols(profile.constants):
         candidate = _map_instance_symbol(name, pack, is_constant=True)
         if candidate is None:
             candidate = fallback_name("constant", name)
         mapping.constants[name] = alloc.take("constants", candidate)
 
-    for name in profile.objects:
+    for name in _ordered_objects(profile.objects):
         candidate = _map_instance_symbol(name, pack, is_constant=False)
         if candidate is None:
             candidate = fallback_name("object", name)
         mapping.objects[name] = alloc.take("objects", candidate)
 
     # L5: variables (by name, globally consistent)
-    for variable in profile.variables:
+    for variable in _ordered_symbols(profile.variables):
         bare = variable[1:] if variable.startswith("?") else variable
         candidate = pack["variable_names"].get(bare)
         if candidate is None:
