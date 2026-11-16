@@ -115,6 +115,8 @@ run_fast_downward(
 *   **Построение маппинга:** `build_mapping(profile, pack)` → `Mapping`; использует `_map_instance_symbol`, `_step_label`, `_type_depth`, `_stage_verbs`, `_detect_registers`, `_fallback`.
 *   **Применение:** `apply_mapping(domain_ast, problem_ast, mapping)` и `rename_plan(gold_plan_text, mapping)`; обратное преобразование — `invert_mapping`.
 *   **Уникальность имён:** `_NameAllocator` + `_fit` / `_sanitize` / `_append_suffix` (лимит `MAX_NAME_LEN = 48`, сохранение `..._step_<N>` ядра).
+*   **Порядок-независимость:** символы выделяются в естественном (natural-sort) порядке, а объекты — сначала канонические, затем альтернативные (`_alt_depth` / `_ordered_objects`). Поэтому перемешивание `:objects` в проблеме не меняет семантические имена.
+*   **Альтернативные/обходные узлы:** хвостовые `_` в исходных именах (`phase_1_branch_1_task_2_`) получают явный маркер `_alt_<depth>` (`..._step_2_alt_1`, `..._close_case_alt_1`) вместо случайного числового суффикса.
 *   **Обработка папки:** `_ground_folder(...)` — читает PDDL + план, строит mapping, пишет themed-файлы, вызывает `validate_instance` и `write_artifacts`.
 *   **Batch:** `discover_instances`, `process_instance`, `run`, `main`, `manifest.csv`.
 *   **Совместимость:** фасад `SemanticMapper`, функция `apply_semantics_and_replan`.
@@ -127,7 +129,7 @@ run_fast_downward(
 *   **V3_format** — имена соответствуют `NAME_RE` и не являются зарезервированными словами;
 *   **V4_no_leaks** — в домене, проблеме и плане не осталось абстрактных имён (`ext_type_*`, `ext_pred_*`, `mode_*`, `*_clone_*`, `phase_*`, `worker_*_step_*`, `transition_mode` и т.п.);
 *   **V5_equivalence** — структурная эквивалентность исходного и themed-домена после обратного маппинга;
-*   **V6_plan** — план непустой, число шагов сохранилось, все действия/объекты замаплены; при `verify_planner=True` themed-задача независимо перерешается Fast Downward.
+*   **V6_plan** — план непустой, число шагов сохранилось, все действия/объекты замаплены; при `verify_planner=True` themed-задача независимо перерешается Fast Downward. Успешность перерешки обязательна, а расхождение длины с gold — нет: `LAMA-first` неоптимален, и в suboptimal-наборах gold-планы намеренно неоптимальны. Такое расхождение пишется в `details.planner_length_mismatch` как информация и не валит V6.
 
 Дополнительно: `_lint(mapping, pack)` проверяет префиксы предикатов/действий и суффиксы типов по правилам из пака. `write_artifacts` пишет `mapping.json` и `report.json`.
 
@@ -135,7 +137,7 @@ run_fast_downward(
 Версионируемый пак (`pack_id=finance_banking_v1`, `version=1.0.0`). Содержит:
 *   базовые и генерируемые словари (`base_types`, `base_predicates`, `generated_predicates`, `base_actions`, `base_constants`);
 *   стадии, алиасы, лексику сегментов и глаголы шагов;
-*   `naming` — шаблоны имён;
+*   `naming` — шаблоны имён. Помимо базовых ключей есть опциональные `alternative_*` (`alternative_step_template`, `alternative_open_step`, `alternative_close_step`, `alternative_worker_template`, `alternative_main_template`) для узлов-альтернатив; при их отсутствии используются безопасные значения по умолчанию;
 *   `lint` — допустимые префиксы/суффиксы и `leak_patterns`;
 *   `source_patterns` — regex для разбора абстрактных имён;
 *   `variable_names` — имена переменных.
@@ -147,14 +149,19 @@ run_fast_downward(
 python3 -m unittest discover -s tests -v
 ```
 
-*   `tests/test_semantic_mapper.py` — 10 тестов: typed-list roundtrip, профиль по всем семействам, fallback неизвестных символов, отсутствие утечек на `combo_max`, инъективность, структурная эквивалентность, сохранение длины плана, детерминизм, схема пака, batch-runner + resume.
+*   `tests/test_semantic_mapper.py` — 11 тестов: typed-list roundtrip, профиль по всем семействам, fallback неизвестных символов, отсутствие утечек на `combo_max`, инъективность, структурная эквивалентность, сохранение длины плана, детерминизм, схема пака, batch-runner + resume, не-фатальность расхождения длины при неоптимальном планировщике.
 *   `tests/test_benchmark_builder.py` — 7 тестов: сетка 3×3×3 = 27 уникальных слагов, 35 уникальных топологий, наличие всех исходных папок, распределение по семействам, семантика `--only` (точное совпадение / `*`), политика `--verify-planner` (`none` / `sample` / `all` / список).
+*   `tests/test_shuffler.py` — 12 тестов: сохранение структуры, перестановка `:objects`/`:init`, копирование плана, неизменность длины и маппинга, детерминизм по seed, влияние `--domain`, кэш, tree-runner и `--only`.
+*   `tests/test_plan_plausibility.py` — 11 тестов: разбор всех семейств имён, монотонность стадий/шагов по рёбрам, cross-chain, `unknown_*` и проверка длины плана.
+*   `tests/test_semantic_checks.py` — 4 теста P2.3: последовательные шаги, легальный шорткат `2 → 4`, обратный ход и сброс в `step 0`.
+*   `tests/test_pddl_expander_input.py` — 3 теста защиты от пустых/битых `domain.pddl`/`problem.pddl`.
 
-Итого 17 тестов (1 skip, если `output/abstract/combo_max` не сгенерирован).
+Итого 48 тестов (1 skip, если `output/abstract/combo_max` не сгенерирован).
 
 ### 5.8. `validation/` (сквозная проверка)
 *   `validation/pipeline_validation.py` — драйвер полного пайплайна: уровни A/B/C, `--workers`, `--limit`, `--only`, `--reuse` (переоценка готовых артефактов), `--skip-optimal/determinism/batch`. Пишет `output/validation/{summary.csv,failures.json,summary.md}`.
 *   `validation/semantic_checks.py` — независимые проверки P2 (имена/порядок/клоны) и P3 (предикаты/типы), не входящие в V1–V6.
+*   `validation/plan_plausibility.py` — проверка «бизнес-правдоподобности» исполненного плана: монотонность стадий и шагов по рёбрам, отсутствие `unknown_*`, равенство длин abstract/semantic. Пишет `checks.csv`, `summary.json`, `summary.md`.
 *   `validation/README.md` — описание запуска и проверок.
 
 ### 5.9. `benchmark_builder.py` (финальный датасет)
@@ -186,6 +193,31 @@ output/benchmark/
 ```
 
 `output/` в `.gitignore`, поэтому в репозиторий попадает генератор, а не 145 MB PDDL-артефактов.
+
+### 5.10. `shuffler.py` (перемешивание после экспансии)
+
+Экспандер перестраивает AST канонически, поэтому перемешивание исходной
+`problem.pddl` до экспансии теряется. `shuffler.py` применяется к **уже
+расширенному** инстансу и переставляет только presentation-порядок:
+
+*   `:objects` — пары `name - type` (по одной на объект);
+*   `:init` — факты;
+*   `--domain` — дополнительно `:predicates` и блоки `:action`.
+
+`:types`, `:constants`, `:goal`, `gold_plan.txt` и метаданные копируются без
+изменений. Для каждого инстанса проверяется структурная сигнатура (набор
+объектов, мультимножество фактов, goal, предикаты, действия) и — по умолчанию
+— совпадение семантического маппинга до/после (`--check-mapping`). Seed
+смешивается с относительным путём инстанса, поэтому одинаковые слаги в разных
+топологиях не получают одинаковую перестановку; `--domain` использует
+отдельный RNG-поток и не меняет перемешивание проблемы.
+
+```bash
+python3 shuffler.py --input output/benchmark/abstract \
+    --output output/benchmark_shuffled/abstract --workers 8 --seed 42
+```
+
+Выход: копия дерева + `shuffle_manifest.csv` и `shuffle_summary.json`.
 
 ---
 
@@ -299,6 +331,31 @@ output/benchmark/
 *   **Тесты**: `python3 -m unittest discover -s tests -v` — 17 тестов OK (1 skip без `output/abstract/combo_max`).
 
 Датасет готов к прогону LLM-моделей.
+
+### 7.3. Усложнённые наборы данных (2026-11-16)
+
+Проверены три дополнительных корня `data/` (по 154 задачи в каждом; набор задач совпадает с базовым):
+
+*   **`planbench_data_shuffled`** — домены байт-в-байт совпадают с базовыми, `gold_plan.txt` идентичны; отличается только порядок `:objects` и `:init` в `problem.pddl`.
+*   **`planbench_data_suboptimal`** — добавлены альтернативные/шорткат-узлы и тупиковые деструкторы: 5 542 новых объекта, 12 653 новых факта, 6 794 новых `next_task`-ребра в 99 из 154 задач. Gold-планы короче базовых в 56 задачах (до −60 шагов); неисполняемые альтернативы остаются в `:init`, но не попадают в план.
+*   **`planbench_data_suboptimal_config_3_2_3_4`** — добавлены обходные цепочки (`task_2 → task_2__ → task_3`); длины gold-планов совпадают с базовыми.
+
+Исправления маппера, выявленные на этих данных:
+
+*   выделение имён больше не зависит от порядка объявления `:objects` (проверено на обратном и циклическом порядке — 0 расхождений);
+*   альтернативные узлы получают явные имена `..._step_N_alt_K` / `..._close_case_alt_K` вместо обрезанных коллизий вида `check_identit_2`;
+*   для всех 945 базовых инстансов свежепостроенные маппинги совпали с уже лежащими в `output/benchmark/semantic/**/mapping.json` (0 расхождений), поэтому кэш датасета не инвалидирован.
+
+Результаты:
+
+*   **Probe 48 запусков** (8 архитектур × 2 конфигурации `a00_t00_p00` / `a15_t07_p08` × 3 корня): expander и semantic — `ok`, `checks = 6/6`, `unknown = 0`, `fallbacks = 0`, `steps_semantic = steps_source`.
+*   **Полный прогон вариантов**: все 154 задачи × 3 корня × конфигурация `a15_t07_p08` = 462 ячейки. 461 задача — `ok`, `6/6`, P2/P3 = 0; единственный сбой — битый исходник `planbench_data_suboptimal_config_3_2_3_4/experiment_graph/depth_3/node_branches_4/problem.pddl` (0 байт, единственный пустой файл во всех `data/`). Пайплайн теперь обнаруживает это до записи артефактов и возвращает `invalid PDDL input (... problem.pddl ...)`, не создавая `()`.
+*   **Исправления по итогам полного прогона**: (1) V6 больше не валит задачу при расхождении длины с неоптимальным `LAMA-first` — успешная перерешка обязательна, разница длин пишется как `planner_length_mismatch`; (2) P2.3 разрешает легальные шорткаты вперёд (`step 2 → 4`) и по-прежнему ловит обратный ход; (3) `process_task_folder` валидирует, что вход — `(define ...)`, до вызова планировщика.
+*   **Полное перемешивание**: `shuffler.py` по всем 945 абстрактным задачам — `status = ok`, `mapping_stable = True` для всех.
+*   **Перемешанный датасет сквозь пайплайн**: по одной задаче на каждую из 35 топологий (конфиг `a15_t07_p08`) — `6/6`, независимая перерешка планировщиком успешна, `unknown = 0`, P2/P3 = 0.
+*   **Plausibility (база 945)**: 138 807 рёбер плана, 0 нарушений порядка стадий, 0 нарушений порядка шагов, 0 `unknown_*`, 0 расхождений длин.
+*   **Plausibility (все валидные задачи вариантов)**: `_shuffled` — 154 задачи / 24 380 рёбер, `_suboptimal` — 154 / 20 596, `_config_3_2_3_4` — 153 / 24 360 (без битой задачи); во всех случаях 0 нарушений и 0 `unknown_*`.
+*   **Читаемость планов**: для `linear`/`chain`/`mesh` порядок веток branch 1 — `application_intake → underwriting_review → disbursement`; в graph/cycles планы остаются в пределах одной стадии (`application_intake_case_N_step_K`); в producer-consumer — `case_operator_N_step_K` с монотонным `K`; в suboptimal исполняются `..._step_1_alt_1 → ..._step_2_alt_1`, а «выдача кредита» не может предшествовать «рассмотрению заявки» по построению проверки.
 
 ---
 

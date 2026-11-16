@@ -51,12 +51,53 @@ output/validation/
 * **P1** — V1–V6 and `_lint` from `semantic_validate`.
 * **P2** — `validation/semantic_checks.py`: round-trip, embedded
   stage/branch/step/worker attributes, chain and plan order, clone/channel
-  pairing.
+  pairing. In cyclic topologies a chain may legally skip steps (shortcut
+  edges), so P2.3 requires forward movement and rejects only backwards jumps;
+  an explicit reset to step 0 is allowed.
 * **P3** — predicate register pools, object identity in `:init`, no dangling
   predicates, base-predicate arity, type taxonomy and object retyping.
 * **P4** — `rename_plan` equality in both directions, independent LAMA-first
   re-solve (V6), optimal length equality on a per-family sample
   (`seq-opt-lmcut`, with the admissible `astar(cea())` for domains whose ADL
-  preconditions compile to axioms), byte-for-byte repeatability.
+  preconditions compile to axioms), byte-for-byte repeatability. V6 requires a
+  successful re-solve but treats a length difference as informational: the
+  planner is not optimal and the suboptimal datasets contain non-optimal gold
+  plans.
 * **P5** — `workers=1` vs `workers=N` byte equality, resume without rewrites,
   `--force` content stability, `manifest.csv` with `6/6` checks.
+
+`process_task_folder` validates that both inputs parse as `(define ...)` before
+calling the planner. This turns incomplete upstream folders (for example an
+empty `problem.pddl`) into a clean `invalid PDDL input` failure instead of a
+corrupt `()` file.
+
+## Plan plausibility
+
+`validation/plan_plausibility.py` answers a question the rename-only checks do
+not: does the *executed* plan still read like a business process? It discovers
+every `mapping.json` under a root and, for each plan edge, checks that the
+target does not move to an earlier stage and — inside one chain — to an earlier
+step. A reset to step 0 (`open_case`) is the only allowed decrease; cross-chain
+edges (graph fan-out) are only checked for stage monotonicity. It also reports
+leaked `unknown_*` names and abstract/semantic plan-length mismatches.
+
+```bash
+# the 945-task dataset
+python3 validation/plan_plausibility.py --root output/benchmark --workers 8
+
+# a validation/probe tree (abstract/ and semantic/ siblings are auto-detected)
+python3 validation/plan_plausibility.py \
+    --root /tmp/opencode/probe_out/planbench_data_suboptimal --workers 8
+```
+
+Output (`output/plausibility/` by default): `checks.csv` (one row per
+instance), `summary.json` (totals, failures, per-topology counts) and
+`summary.md` (human-readable). Exit code is non-zero when any instance fails.
+
+## Shuffled presentation order
+
+`shuffler.py` permutes the presentation order of an **already expanded**
+instance (`:objects`, `:init`, optionally `:predicates`/`:action`), verifies
+that the structure is unchanged, and checks that the semantic mapping is
+identical before and after the shuffle. See the module docstring and
+`context.md` §5.10 for the full contract; `tests/test_shuffler.py` covers it.
