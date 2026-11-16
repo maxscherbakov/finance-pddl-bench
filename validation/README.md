@@ -126,6 +126,17 @@ optimality proof did not finish, so the partial plan is deleted and the task is
 reported as failed. Old abstract caches without `planner_mode: optimal` in
 `expander_result.json` are invalidated automatically.
 
+Two cyclic topologies, `cycles_b20_battery_low` and `cycles_b20_loc_high`,
+are not solved by the generic optimal search: with ~200 tasks and branching
+factor ~20, proving optimality takes hours. `benchmark_builder` therefore runs
+`LAMA-first` for them and compares its plan length with a combinatorial lower
+bound (`cyclic_utils.lower_bound`): battery executions plus mandatory
+recharges, location executions plus minimum moves. If the lengths match, the
+LAMA plan is optimal (`optimal_proof = lama-lower-bound`). Otherwise the source
+`gold_plan.txt` is rewritten for `transition_mode` clone actions, simulated,
+and accepted only if it also matches the bound (`source-lower-bound`). A
+non-optimal plan is never kept.
+
 `suboptimal_config_3_2_3_4/graph_d3_b4` has an empty source `problem.pddl` and
 is excluded from the main matrix. `main.ipynb` contains a separate cell that
 copies `problem.pddl` from the byte-identical `suboptimal` topology, verifies

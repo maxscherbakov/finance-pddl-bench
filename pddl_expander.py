@@ -14,6 +14,8 @@ from pddl_parser import (
     replace_pred_in_ast,
     add_to_precondition,
 )
+from cyclic_utils import lower_bound as cyclic_lower_bound
+from cyclic_utils import source_optimal_plan
 
 
 # ==========================================
@@ -612,10 +614,103 @@ def _is_define_form(ast):
     )
 
 
+def _run_cyclic_optimal(
+    input_folder, out_domain, out_problem, out_plan,
+    new_dom_ast, new_prob_ast, cyclic_kind,
+    planner_dir, planner_timeout,
+):
+    """LAMA-first + lower-bound proof; fall back to the proven source plan.
+
+    Generic optimal search is intractable on the two ``Cycles`` topologies.
+    LAMA-first is fast there.  If its plan length equals the combinatorial
+    lower bound, the plan is optimal and is kept.  Otherwise the source
+    ``gold_plan.txt`` is rewritten for the expanded task and used only when it
+    is valid and also matches the lower bound.
+    """
+    lama = run_fast_downward(
+        domain_file=out_domain,
+        problem_file=out_problem,
+        plan_file=out_plan,
+        mode='lama-first',
+        planner_dir=planner_dir,
+        timeout=planner_timeout,
+        # No greedy fallback: a plan from a different search would make the
+        # ``lama-lower-bound`` proof label misleading.  The proven source plan
+        # below is the deterministic safety net.
+    )
+    bound = cyclic_lower_bound(new_dom_ast, new_prob_ast, cyclic_kind)
+
+    def _as_primary(result):
+        return {
+            'success': bool(result.get('success')),
+            'steps': result.get('steps', 0),
+            'timeout': bool(result.get('timeout', False)),
+            'fallback_used': bool(result.get('fallback_used', False)),
+            'fallback_reason': result.get('fallback_reason'),
+            'returncode': result.get('returncode'),
+        }
+
+    if lama.get('success') and bound is not None and lama.get('steps') == bound:
+        lama = dict(lama)
+        lama['optimal_proof'] = 'lama-lower-bound'
+        lama['lower_bound'] = bound
+        lama['lama_steps'] = lama.get('steps')
+        lama['source_steps'] = None
+        return lama
+
+    primary = _as_primary(lama)
+    fallback = source_optimal_plan(
+        input_folder, new_dom_ast, new_prob_ast, cyclic_kind
+    )
+    if fallback.get('success'):
+        with open(out_plan, 'w', encoding='utf-8') as handle:
+            handle.write(fallback['plan_content'])
+        return {
+            'success': True,
+            'steps': fallback['steps'],
+            'plan_content': fallback['plan_content'],
+            'stdout': lama.get('stdout', ''),
+            'stderr': lama.get('stderr', ''),
+            'returncode': lama.get('returncode'),
+            'timeout': False,
+            'fallback_used': True,
+            'fallback_reason': 'lama-not-optimal',
+            'primary': primary,
+            'optimal_proof': 'source-lower-bound',
+            'lower_bound': fallback['lower_bound'],
+            'lama_steps': lama.get('steps'),
+            'source_steps': fallback['steps'],
+        }
+
+    # Never leave a non-optimal LAMA plan behind.
+    if os.path.exists(out_plan):
+        os.remove(out_plan)
+    return {
+        'success': False,
+        'steps': 0,
+        'plan_content': '',
+        'stdout': lama.get('stdout', ''),
+        'stderr': lama.get('stderr', ''),
+        'returncode': lama.get('returncode'),
+        'timeout': bool(lama.get('timeout', False)),
+        'fallback_used': False,
+        'fallback_reason': 'lama-not-optimal',
+        'primary': primary,
+        'lower_bound': bound,
+        'lama_steps': lama.get('steps'),
+        'source_steps': fallback.get('steps'),
+        'error': (
+            'LAMA plan is not optimal and the source-plan fallback failed: '
+            f"{fallback.get('reason')}"
+        ),
+    }
+
+
 def process_task_folder(
     input_folder, output_folder, targets, planner_dir='downward', seed=42,
     suffix='common', debug=False, planner_timeout=300,
     planner_fallback=FALLBACK_MODE, planner_mode='lama-first',
+    cyclic_kind=None,
 ):
     # Фиксируем сид для 100% воспроизводимости бенчмарка
     random.seed(seed)
@@ -665,7 +760,22 @@ def process_task_folder(
     # ``planner_mode='optimal'`` guarantees a minimum-cost plan (and therefore
     # a minimum-length plan for these unit-cost tasks); any other value keeps
     # the historical alias / search string behaviour.
-    if planner_mode == 'optimal' or planner_mode == OPTIMAL_MODE:
+    if (
+        (planner_mode == 'optimal' or planner_mode == OPTIMAL_MODE)
+        and cyclic_kind
+    ):
+        result = _run_cyclic_optimal(
+            input_folder=input_folder,
+            out_domain=out_domain,
+            out_problem=out_problem,
+            out_plan=out_plan,
+            new_dom_ast=new_dom_ast,
+            new_prob_ast=new_prob_ast,
+            cyclic_kind=cyclic_kind,
+            planner_dir=planner_dir,
+            planner_timeout=planner_timeout,
+        )
+    elif planner_mode == 'optimal' or planner_mode == OPTIMAL_MODE:
         result = run_optimal_planner(
             domain_file=out_domain,
             problem_file=out_problem,

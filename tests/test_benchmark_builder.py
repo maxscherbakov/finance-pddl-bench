@@ -16,6 +16,7 @@ from benchmark_builder import (  # noqa: E402
     DEFAULT_OUTPUT_ROOT,
     DEFAULT_VARIANT_IDS,
     DEFAULT_VARIANTS_ROOT,
+    CYCLIC_OPTIMAL_FALLBACKS,
     EXPANSION_GRID,
     PLANNER_MODE,
     PREDICATE_VALUES,
@@ -133,6 +134,17 @@ class DatasetVariantTests(unittest.TestCase):
             [item["topology_id"] for item in excluded], ["graph_d3_b4"]
         )
         self.assertIn("empty problem.pddl", excluded[0]["reason"])
+
+
+class CyclicFallbackTests(unittest.TestCase):
+    def test_only_the_two_hard_topologies_use_the_fallback(self):
+        self.assertEqual(
+            CYCLIC_OPTIMAL_FALLBACKS,
+            {
+                "cycles_b20_battery_low": "battery",
+                "cycles_b20_loc_high": "location",
+            },
+        )
 
 
 class PlannerModeTests(unittest.TestCase):

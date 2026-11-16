@@ -310,6 +310,13 @@ python3 shuffler.py --input output/benchmark/abstract \
 *   **Оптимальный gold-планировщик.** `OPTIMAL_MODE = 'seq-opt-lmcut'`, `OPTIMAL_AXIOM_FALLBACK = 'astar(cea())'`, `run_optimal_planner(...)`. При `require_optimal=True` успех — только код `0` и непустой `plan_file`; коды `1/2/3` считаются ошибкой, а частичный план удаляется. Greedy-fallback не применяется. `_normalise_timeout` трактует `None`/`0`/отрицательное значение как «без таймаута».
 *   **Инвалидация старых кэшей.** `expander_result.json` теперь хранит `planner_mode`; `_abstract_matches_planner(...)` пересобирает abstract-артефакты без отметки `optimal`/`seq-opt-lmcut`, чтобы старые LAMA-планы не попали в оптимальный датасет.
 *   **V6 и неоптимальный LAMA.** `_semantic_ready(...)` больше не требует равенства длины независимой LAMA-перерешки: успешность перерешки обязательна, а `planner_length_mismatch` остаётся информационным. Иначе любой оптимальный gold-план инвалидировал бы semantic-кэш при resume.
+*   **Циклические топологии.** Для `cycles_b20_battery_low` и `cycles_b20_loc_high` общий оптимальный A* практически недоказуем (200 задач, ветвление ~20). `CYCLIC_OPTIMAL_FALLBACKS = {...}` включает специальный режим:
+    1. `LAMA-first` строит план;
+    2. `cyclic_utils.lower_bound(...)` считает комбинаторную нижнюю оценку (battery: выполнения + обязательные перезарядки; location: выполнения + минимальные перемещения);
+    3. если длина LAMA-плана равна нижней оценке — план оптимален, поле `optimal_proof = "lama-lower-bound"`;
+    4. иначе `cyclic_utils.source_optimal_plan(...)` берёт исходный `gold_plan.txt`, заменяет `execute_task` на `execute_task_clone_k` для `transition_mode`-рёбер, проверяет план симулятором и требует совпадения с нижней оценкой; поле `optimal_proof = "source-lower-bound"`;
+    5. если ни один путь не дал доказательства, задача падает, а неоптимальный план удаляется.
+    Это покрывает все четыре версии сета: для `base`/`shuffled` оптимум 299/202, для `suboptimal` — 239/162, для detours — 299/202.
 
 ### 6.4. Защитные проверки
 В `expand_actions` / `expand_predicates` добавлены проверки на отсутствие `:predicates`, `:init`, `next_task`, пустой список рёбер и т.п. — вместо `AttributeError` печатается предупреждение и расширение пропускается.
@@ -420,6 +427,7 @@ python3 shuffler.py --input output/benchmark/abstract \
         --planner-mode optimal --planner-timeout 0 --force --verify-planner none
     ```
     `--force` перегенерирует и abstract, и semantic. Старые abstract-кэши без `planner_mode` инвалидируются автоматически.
+*   **Циклические топологии**: `cycles_b20_battery_low` и `cycles_b20_loc_high` не запускают общий оптимальный A* — для них работает LAMA + проверка по нижней оценке + исходный план как доказанный fallback (см. 6.3). В `expander_result.json` появляются `optimal_proof`, `lower_bound`, `lama_steps`, `source_steps`; старые кэши без `planner_mode` всё равно инвалидируются.
 *   **Досборка `graph_d3_b4`**: отдельная ячейка после раздела 6 в `main.ipynb` (`RECOVERY_CONFIGS = None` — все 27 конфигураций, список — выборочно). Она копирует `problem.pddl` из `suboptimal`, проверяет SHA-256 совпадение `domain.pddl`/`gold_plan.txt`, запускает `planner_timeout=0` и пишет в `output/benchmark_variants/recovered/suboptimal_config_3_2_3_4/graph_d3_b4/`.
 
 ---

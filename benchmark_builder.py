@@ -119,6 +119,14 @@ PLANNER_TIMEOUT = 300
 # remains available for quick probes / legacy reproduction.
 PLANNER_MODE = "optimal"
 OPTIMAL_PLANNER_MODES = ("optimal", "seq-opt-lmcut")
+# Generic optimal search is intractable on these two cyclic topologies (200
+# tasks, branching factor ~20).  For them the builder runs LAMA-first, proves
+# optimality against a combinatorial lower bound, and otherwise rewrites the
+# source gold plan, which is also proven optimal by the same bound.
+CYCLIC_OPTIMAL_FALLBACKS = {
+    "cycles_b20_battery_low": "battery",
+    "cycles_b20_loc_high": "location",
+}
 
 ACTION_VALUES = (0, 5, 15)
 TYPE_VALUES = (0, 3, 7)
@@ -629,6 +637,7 @@ def _expand_one(task: Dict[str, Any]) -> Dict[str, Any]:
                 debug=False,
                 planner_timeout=task["planner_timeout"],
                 planner_mode=task["planner_mode"],
+                cyclic_kind=task.get("cyclic_kind"),
             )
 
         if not planned.get("success"):
@@ -658,7 +667,12 @@ def _expand_one(task: Dict[str, Any]) -> Dict[str, Any]:
             ),
             "timeout": bool(planned.get("timeout", False)),
             "fallback_used": bool(planned.get("fallback_used", False)),
+            "fallback_reason": planned.get("fallback_reason"),
             "planner_mode": task["planner_mode"],
+            "optimal_proof": planned.get("optimal_proof"),
+            "lower_bound": planned.get("lower_bound"),
+            "lama_steps": planned.get("lama_steps"),
+            "source_steps": planned.get("source_steps"),
             "primary": planned.get("primary"),
             "seconds": round(time.time() - started, 3),
         }
@@ -1245,6 +1259,9 @@ def build_dataset(
                 "seed": seed,
                 "planner_timeout": planner_timeout,
                 "planner_mode": planner_mode,
+                "cyclic_kind": CYCLIC_OPTIMAL_FALLBACKS.get(
+                    topology["topology_id"]
+                ),
                 "force": force_expand,
             }
         )
