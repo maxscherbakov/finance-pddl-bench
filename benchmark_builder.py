@@ -13,7 +13,14 @@ For every selected cell the pipeline is::
 
     base topology -> process_task_folder -> apply_semantics_and_replan
 
-The result is a resumable ``output/benchmark`` tree::
+The same matrix is built for four dataset versions:
+
+* ``base`` -- ``data/planbench_data`` (historical ``output/benchmark``);
+* ``shuffled`` -- permuted ``:objects`` / ``:init``;
+* ``suboptimal`` -- shortcut edges, alternative routes and dead ends;
+* ``suboptimal_config_3_2_3_4`` -- detour chains.
+
+The result is a resumable tree::
 
     output/benchmark/
         abstract/<topology_id>/<config_slug>/{domain.pddl,problem.pddl,gold_plan.txt}
@@ -21,10 +28,16 @@ The result is a resumable ``output/benchmark`` tree::
                                              mapping.json,report.json}
         manifest.csv
         summary.json
+    output/benchmark_variants/
+        shuffled/...                 # same layout
+        suboptimal/...
+        suboptimal_config_3_2_3_4/...
+        summary.json                 # combined per-variant summary
 
 The module is importable from ``main.ipynb`` and can also be run directly::
 
     python3 benchmark_builder.py --workers 4 --verify-planner sample
+    python3 benchmark_builder.py --variants base,shuffled --workers 4
 """
 
 from __future__ import annotations
@@ -55,7 +68,50 @@ from semantic_validate import checks_passed, count_plan_steps  # noqa: E402
 
 DATA_ROOT = os.path.join(REPO_ROOT, "data", "planbench_data")
 DEFAULT_OUTPUT_ROOT = os.path.join(REPO_ROOT, "output", "benchmark")
+DEFAULT_VARIANTS_ROOT = os.path.join(REPO_ROOT, "output", "benchmark_variants")
 PLANNER_DIR = os.path.join(REPO_ROOT, "downward")
+
+# Dataset versions built from the same 35 x 27 matrix.  ``base`` keeps the
+# historical ``output/benchmark`` location; the other roots are written below
+# ``output/benchmark_variants/<variant_id>``.
+DATASET_VARIANTS: Tuple[Dict[str, str], ...] = (
+    {
+        "id": "base",
+        "label": "base",
+        "description": "original PlanBench tasks",
+        "source_root": DATA_ROOT,
+        "output_root": DEFAULT_OUTPUT_ROOT,
+    },
+    {
+        "id": "shuffled",
+        "label": "shuffled",
+        "description": "permuted :objects and :init presentation order",
+        "source_root": os.path.join(REPO_ROOT, "data", "planbench_data_shuffled"),
+        "output_root": os.path.join(DEFAULT_VARIANTS_ROOT, "shuffled"),
+    },
+    {
+        "id": "suboptimal",
+        "label": "shortcuts",
+        "description": "shortcut edges, alternative routes and dead-end destructors",
+        "source_root": os.path.join(REPO_ROOT, "data", "planbench_data_suboptimal"),
+        "output_root": os.path.join(DEFAULT_VARIANTS_ROOT, "suboptimal"),
+    },
+    {
+        "id": "suboptimal_config_3_2_3_4",
+        "label": "detours",
+        "description": "detour chains task_2 -> task_2__ -> task_3",
+        "source_root": os.path.join(
+            REPO_ROOT, "data", "planbench_data_suboptimal_config_3_2_3_4"
+        ),
+        "output_root": os.path.join(DEFAULT_VARIANTS_ROOT, "suboptimal_config_3_2_3_4"),
+    },
+)
+VARIANT_BY_ID: Dict[str, Dict[str, str]] = {
+    variant["id"]: variant for variant in DATASET_VARIANTS
+}
+DEFAULT_VARIANT_IDS: Tuple[str, ...] = tuple(
+    variant["id"] for variant in DATASET_VARIANTS
+)
 PACK_PATH = os.path.join(REPO_ROOT, "packs", "finance_banking_v1.json")
 SEED = 42
 PLANNER_TIMEOUT = 300
@@ -282,6 +338,53 @@ def validate_topologies(
     return problems
 
 
+def resolve_variant_ids(variants: Any = None) -> List[str]:
+    """Normalise ``--variants`` into a canonical list of dataset version ids.
+
+    ``None`` and ``"all"`` select every registered version.  A string may also
+    be a comma-separated list (``"base,shuffled"``); an iterable of ids is
+    accepted for notebook use.
+    """
+    if variants is None or variants == "all":
+        return list(DEFAULT_VARIANT_IDS)
+    if isinstance(variants, str):
+        items = [item.strip() for item in variants.split(",") if item.strip()]
+    else:
+        items = [str(item).strip() for item in variants if str(item).strip()]
+    unknown = [item for item in items if item not in VARIANT_BY_ID]
+    if unknown:
+        raise ValueError(
+            f"unknown dataset variants: {sorted(set(unknown))}; "
+            f"available: {', '.join(DEFAULT_VARIANT_IDS)}"
+        )
+    selected = set(items)
+    return [variant_id for variant_id in DEFAULT_VARIANT_IDS if variant_id in selected]
+
+
+def variant_output_root(
+    variant_id: str,
+    *,
+    output_root: Optional[str] = None,
+    variants_root: Optional[str] = None,
+) -> str:
+    """Filesystem root for one variant.
+
+    The original dataset keeps the historical ``output/benchmark`` location so
+    existing tooling keeps working; every other version is written below
+    ``output/benchmark_variants/<variant_id>`` by default.
+    """
+    if variant_id not in VARIANT_BY_ID:
+        raise ValueError(f"unknown dataset variant: {variant_id!r}")
+    if variant_id == "base":
+        return os.path.abspath(output_root or DEFAULT_OUTPUT_ROOT)
+    base_root = os.path.abspath(output_root or DEFAULT_OUTPUT_ROOT)
+    if variants_root is None:
+        variants_root = os.path.join(
+            os.path.dirname(base_root), os.path.basename(base_root) + "_variants"
+        )
+    return os.path.abspath(os.path.join(variants_root, variant_id))
+
+
 # ===========================================================================
 # Small file helpers
 # ===========================================================================
@@ -298,6 +401,44 @@ def _file_nonempty(path: str) -> bool:
         return os.path.isfile(path) and os.path.getsize(path) > 0
     except OSError:
         return False
+
+
+def split_valid_topologies(
+    topologies: Sequence[Dict[str, Any]],
+    source_root: str,
+    only: Any = None,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, str]]]:
+    """Split topologies into buildable sources and empty-source exclusions.
+
+    Missing files are configuration errors and stay in the buildable list so
+    ``validate_topologies`` can report them.  A present but empty required file
+    (one corrupted variant in ``planbench_data_suboptimal_config_3_2_3_4``)
+    cannot produce a task, so it is excluded explicitly and recorded in the
+    combined variant summary instead of failing the whole matrix.
+    """
+    required_files = ("domain.pddl", "problem.pddl", "gold_plan.txt")
+    buildable: List[Dict[str, Any]] = []
+    excluded: List[Dict[str, str]] = []
+    for topology in topologies:
+        if not _matches_only(topology["topology_id"], only):
+            continue
+        source = os.path.join(source_root, topology["rel_path"])
+        empty = [
+            name for name in required_files
+            if os.path.isfile(os.path.join(source, name))
+            and not _file_nonempty(os.path.join(source, name))
+        ]
+        if empty:
+            excluded.append(
+                {
+                    "topology_id": topology["topology_id"],
+                    "rel_path": topology["rel_path"],
+                    "reason": "empty " + ", ".join(empty),
+                }
+            )
+        else:
+            buildable.append(topology)
+    return buildable, excluded
 
 
 def _plan_file_steps(path: str) -> int:
@@ -899,6 +1040,7 @@ def build_dataset(
     skip_expand: bool = False,
     skip_semantic: bool = False,
     progress_every: int = 10,
+    scope: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build the final benchmark (or a filtered slice of it).
 
@@ -909,7 +1051,8 @@ def build_dataset(
     if workers < 1:
         raise ValueError("workers must be >= 1")
 
-    selected_topologies = list(topologies) if topologies is not None else list(TOPOLOGIES)
+    requested_topologies = list(topologies) if topologies is not None else list(TOPOLOGIES)
+    selected_topologies = list(requested_topologies)
     selected_configs = list(configs) if configs is not None else list(EXPANSION_GRID)
 
     topology_problems = validate_topologies(selected_topologies, source_root)
@@ -955,12 +1098,16 @@ def build_dataset(
     abstract_root = os.path.join(output_root, "abstract")
     semantic_root = os.path.join(output_root, "semantic")
     manifest_path = os.path.join(output_root, "manifest.csv")
-    is_full_matrix = (
-        only is None
-        and limit is None
-        and len(selected_topologies) == len(TOPOLOGIES)
-        and len(selected_configs) == len(EXPANSION_GRID)
-    )
+    if scope is None:
+        is_full_matrix = (
+            only is None
+            and limit is None
+            and len(selected_topologies) == len(requested_topologies)
+            and len(selected_topologies) == len(TOPOLOGIES)
+            and len(selected_configs) == len(EXPANSION_GRID)
+        )
+    else:
+        is_full_matrix = scope == "full"
     summary_path = os.path.join(
         output_root, "summary.json" if is_full_matrix else "summary_partial.json"
     )
@@ -1168,6 +1315,162 @@ def build_dataset(
     return summary
 
 
+def build_variants(
+    *,
+    variants: Any = None,
+    output_root: str = DEFAULT_OUTPUT_ROOT,
+    variants_root: Optional[str] = None,
+    topologies: Optional[Sequence[Dict[str, Any]]] = None,
+    configs: Optional[Sequence[Dict[str, Any]]] = None,
+    workers: int = 1,
+    force_expand: bool = False,
+    force_semantic: bool = False,
+    verify_planner: Any = "none",
+    planner_dir: str = PLANNER_DIR,
+    pack_path: Optional[str] = PACK_PATH,
+    seed: int = SEED,
+    planner_timeout: int = PLANNER_TIMEOUT,
+    only: Optional[Any] = None,
+    limit: Optional[int] = None,
+    skip_expand: bool = False,
+    skip_semantic: bool = False,
+    progress_every: int = 10,
+) -> Dict[str, Any]:
+    """Build the selected dataset versions in one run.
+
+    ``base`` writes to ``output_root`` (``output/benchmark`` by default).
+    ``shuffled``, ``suboptimal`` and ``suboptimal_config_3_2_3_4`` write to
+    ``output/benchmark_variants/<variant_id>``.  Empty source files are
+    excluded per variant and recorded in the combined summary instead of
+    failing the whole matrix.
+    """
+    variant_ids = resolve_variant_ids(variants)
+    if not variant_ids:
+        raise ValueError("no dataset variants selected")
+
+    base_output = os.path.abspath(output_root)
+    resolved_variants_root = (
+        os.path.abspath(variants_root)
+        if variants_root is not None
+        else os.path.join(
+            os.path.dirname(base_output), os.path.basename(base_output) + "_variants"
+        )
+    )
+    selected_topologies = list(topologies) if topologies is not None else list(TOPOLOGIES)
+    scope = "full" if only is None and limit is None else "slice"
+    pack = load_pack(pack_path)
+
+    results: Dict[str, Dict[str, Any]] = {}
+    for variant_id in variant_ids:
+        variant = VARIANT_BY_ID[variant_id]
+        source_root = variant["source_root"]
+        target_root = variant_output_root(
+            variant_id,
+            output_root=base_output,
+            variants_root=resolved_variants_root,
+        )
+        buildable, excluded = split_valid_topologies(
+            selected_topologies, source_root, only
+        )
+        if not buildable:
+            raise ValueError(
+                f"variant {variant_id!r}: no buildable topologies "
+                f"(excluded: {excluded})"
+            )
+        print(
+            f"[variant] {variant_id} ({variant['label']}): "
+            f"{source_root} -> {target_root}"
+        )
+        if excluded:
+            for item in excluded:
+                print(
+                    f"[variant] {variant_id}: excluding "
+                    f"{item['topology_id']} ({item['reason']})"
+                )
+        summary = build_dataset(
+            source_root=source_root,
+            output_root=target_root,
+            topologies=buildable,
+            configs=configs,
+            workers=workers,
+            force_expand=force_expand,
+            force_semantic=force_semantic,
+            verify_planner=verify_planner,
+            planner_dir=planner_dir,
+            pack_path=pack_path,
+            seed=seed,
+            planner_timeout=planner_timeout,
+            only=only,
+            limit=limit,
+            skip_expand=skip_expand,
+            skip_semantic=skip_semantic,
+            progress_every=progress_every,
+            scope=scope,
+        )
+        results[variant_id] = {
+            "id": variant_id,
+            "label": variant["label"],
+            "description": variant["description"],
+            "source_root": os.path.abspath(source_root),
+            "output_root": target_root,
+            "manifest_path": summary["manifest_path"],
+            "summary_path": summary["summary_path"],
+            "scope": summary["scope"],
+            "topology_count": summary["topology_count"],
+            "config_count": summary["config_count"],
+            "expected_tasks": summary["expected_tasks"],
+            "selected_tasks": summary["selected_tasks"],
+            "status_counts": summary["status_counts"],
+            "failures": summary["failures"],
+            "excluded_topologies": excluded,
+            "inconsistent_plan_lengths": summary["inconsistent_plan_lengths"],
+            "inconsistent_semantic_plan_lengths": summary[
+                "inconsistent_semantic_plan_lengths"
+            ],
+        }
+
+    combined_counts: Dict[str, int] = {}
+    combined_failures: List[Dict[str, Any]] = []
+    for variant_id, result in results.items():
+        for status, count in result["status_counts"].items():
+            combined_counts[status] = combined_counts.get(status, 0) + count
+        for failure in result["failures"]:
+            combined_failures.append({"variant": variant_id, **failure})
+
+    combined = {
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "scope": scope,
+        "variant_ids": variant_ids,
+        "variants_root": resolved_variants_root,
+        "summary_path": os.path.join(resolved_variants_root, "summary.json"),
+        "pack_id": pack.get("pack_id"),
+        "pack_version": pack.get("version"),
+        "verify_planner": (
+            list(verify_planner)
+            if isinstance(verify_planner, (list, tuple, set, frozenset))
+            else verify_planner
+        ),
+        "status_counts": dict(sorted(combined_counts.items())),
+        "selected_tasks": sum(
+            int(result["selected_tasks"]) for result in results.values()
+        ),
+        "failures": combined_failures,
+        "inconsistent_plan_lengths": {
+            variant_id: result["inconsistent_plan_lengths"]
+            for variant_id, result in results.items()
+            if result["inconsistent_plan_lengths"]
+        },
+        "inconsistent_semantic_plan_lengths": {
+            variant_id: result["inconsistent_semantic_plan_lengths"]
+            for variant_id, result in results.items()
+            if result["inconsistent_semantic_plan_lengths"]
+        },
+        "variants": results,
+    }
+    _atomic_write_json(combined["summary_path"], combined)
+    return combined
+
+
 def _counter(items: Iterable[Any]) -> Dict[str, int]:
     counts: Dict[str, int] = {}
     for item in items:
@@ -1305,10 +1608,34 @@ def _summarise(
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Build 35 x 27 final PDDL benchmark"
+        description=(
+            "Build the 35 x 27 PDDL benchmark for the base dataset and the "
+            "shuffled / shortcut / detour variants"
+        )
     )
     parser.add_argument("--output-root", default=DEFAULT_OUTPUT_ROOT)
-    parser.add_argument("--source-root", default=DATA_ROOT)
+    parser.add_argument(
+        "--variants",
+        default="all",
+        help=(
+            "comma-separated dataset versions: "
+            + ", ".join(DEFAULT_VARIANT_IDS)
+            + " (default: all)"
+        ),
+    )
+    parser.add_argument(
+        "--variants-root",
+        default=None,
+        help=(
+            "root for non-base variants "
+            f"(default: {DEFAULT_VARIANTS_ROOT})"
+        ),
+    )
+    parser.add_argument(
+        "--source-root",
+        default=None,
+        help="legacy single-root mode; overrides --variants",
+    )
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--verify-planner", default="none")
     parser.add_argument("--planner-dir", default=PLANNER_DIR)
@@ -1331,23 +1658,43 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     force_expand = args.force_expand or args.force
     force_semantic = args.force_semantic or args.force
     try:
-        summary = build_dataset(
-            source_root=args.source_root,
-            output_root=args.output_root,
-            workers=args.workers,
-            force_expand=force_expand,
-            force_semantic=force_semantic,
-            verify_planner=args.verify_planner,
-            planner_dir=args.planner_dir,
-            pack_path=args.pack,
-            seed=args.seed,
-            planner_timeout=args.planner_timeout,
-            only=args.only,
-            limit=args.limit,
-            skip_expand=args.skip_expand,
-            skip_semantic=args.skip_semantic,
-            progress_every=args.progress_every,
-        )
+        if args.source_root is not None:
+            summary = build_dataset(
+                source_root=args.source_root,
+                output_root=args.output_root,
+                workers=args.workers,
+                force_expand=force_expand,
+                force_semantic=force_semantic,
+                verify_planner=args.verify_planner,
+                planner_dir=args.planner_dir,
+                pack_path=args.pack,
+                seed=args.seed,
+                planner_timeout=args.planner_timeout,
+                only=args.only,
+                limit=args.limit,
+                skip_expand=args.skip_expand,
+                skip_semantic=args.skip_semantic,
+                progress_every=args.progress_every,
+            )
+        else:
+            summary = build_variants(
+                variants=args.variants,
+                output_root=args.output_root,
+                variants_root=args.variants_root,
+                workers=args.workers,
+                force_expand=force_expand,
+                force_semantic=force_semantic,
+                verify_planner=args.verify_planner,
+                planner_dir=args.planner_dir,
+                pack_path=args.pack,
+                seed=args.seed,
+                planner_timeout=args.planner_timeout,
+                only=args.only,
+                limit=args.limit,
+                skip_expand=args.skip_expand,
+                skip_semantic=args.skip_semantic,
+                progress_every=args.progress_every,
+            )
     except Exception as exc:  # noqa: BLE001
         print(f"[CONFIG] {type(exc).__name__}: {exc}", file=sys.stderr)
         traceback.print_exc()
@@ -1357,8 +1704,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if summary["failures"]:
         print(f"failures: {len(summary['failures'])}", file=sys.stderr)
         for failure in summary["failures"][:20]:
+            prefix = f"{failure.get('variant')}:" if failure.get("variant") else ""
             print(
-                f"  {failure['topology_id']}/{failure['config']}: "
+                f"  {prefix}{failure['topology_id']}/{failure['config']}: "
                 f"{failure['error']}",
                 file=sys.stderr,
             )

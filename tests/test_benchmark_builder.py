@@ -12,6 +12,10 @@ if ROOT not in sys.path:
 
 from benchmark_builder import (  # noqa: E402
     ACTION_VALUES,
+    DATASET_VARIANTS,
+    DEFAULT_OUTPUT_ROOT,
+    DEFAULT_VARIANT_IDS,
+    DEFAULT_VARIANTS_ROOT,
     EXPANSION_GRID,
     PREDICATE_VALUES,
     SAMPLE_VERIFY_CONFIGS,
@@ -19,7 +23,10 @@ from benchmark_builder import (  # noqa: E402
     TYPE_VALUES,
     _matches_only,
     _verify_required,
+    resolve_variant_ids,
+    split_valid_topologies,
     validate_topologies,
+    variant_output_root,
 )
 
 
@@ -71,6 +78,59 @@ class TopologyRegistryTests(unittest.TestCase):
                 "cycles": 2,
             },
         )
+
+
+class DatasetVariantTests(unittest.TestCase):
+    def test_variant_registry(self):
+        ids = [variant["id"] for variant in DATASET_VARIANTS]
+        self.assertEqual(ids, list(DEFAULT_VARIANT_IDS))
+        self.assertEqual(
+            ids,
+            ["base", "shuffled", "suboptimal", "suboptimal_config_3_2_3_4"],
+        )
+        self.assertEqual(resolve_variant_ids(None), ids)
+        self.assertEqual(resolve_variant_ids("all"), ids)
+        self.assertEqual(
+            resolve_variant_ids("shuffled,base"), ["base", "shuffled"]
+        )
+        with self.assertRaises(ValueError):
+            resolve_variant_ids("unknown")
+
+    def test_all_topologies_exist_in_every_variant(self):
+        for variant in DATASET_VARIANTS:
+            with self.subTest(variant=variant["id"]):
+                self.assertEqual(
+                    validate_topologies(TOPOLOGIES, variant["source_root"]), []
+                )
+
+    def test_variant_output_roots(self):
+        self.assertEqual(
+            variant_output_root("base"), os.path.abspath(DEFAULT_OUTPUT_ROOT)
+        )
+        self.assertEqual(
+            variant_output_root("shuffled"),
+            os.path.abspath(os.path.join(DEFAULT_VARIANTS_ROOT, "shuffled")),
+        )
+        custom = variant_output_root(
+            "suboptimal", output_root="/tmp/custom/benchmark"
+        )
+        self.assertEqual(
+            custom, os.path.abspath("/tmp/custom/benchmark_variants/suboptimal")
+        )
+
+    def test_empty_source_is_excluded(self):
+        variant = next(
+            item for item in DATASET_VARIANTS
+            if item["id"] == "suboptimal_config_3_2_3_4"
+        )
+        buildable, excluded = split_valid_topologies(
+            TOPOLOGIES, variant["source_root"]
+        )
+        self.assertEqual(len(buildable), len(TOPOLOGIES) - 1)
+        self.assertEqual(
+            [item["topology_id"] for item in excluded], ["graph_d3_b4"]
+        )
+        self.assertIn("empty problem.pddl", excluded[0]["reason"])
 
 
 class RunSelectionTests(unittest.TestCase):

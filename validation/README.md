@@ -84,8 +84,12 @@ edges (graph fan-out) are only checked for stage monotonicity. It also reports
 leaked `unknown_*` names and abstract/semantic plan-length mismatches.
 
 ```bash
-# the 945-task dataset
+# the 945-task base dataset
 python3 validation/plan_plausibility.py --root output/benchmark --workers 8
+
+# a built dataset variant (34 x 27 for detours, 35 x 27 otherwise)
+python3 validation/plan_plausibility.py \
+    --root output/benchmark_variants/suboptimal --workers 8
 
 # a validation/probe tree (abstract/ and semantic/ siblings are auto-detected)
 python3 validation/plan_plausibility.py \

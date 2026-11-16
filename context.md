@@ -39,6 +39,8 @@
 
 Слаг конфигурации — `a<actions>_t<types>_p<preds>` (например, `a15_t07_p08` — максимальная ячейка, `a00_t00_p00` — абляционный baseline). Итого: 35 × 27 = **945 уникальных задач** (1 абстрактная + 1 семантическая версия на задачу).
 
+Матрица собирается для четырёх версий исходного сета: `base` — 945 задач, `shuffled` — 945, `suboptimal` — 945, `suboptimal_config_3_2_3_4` — 918 (топология `graph_d3_b4` исключена из-за пустого `problem.pddl`). Всего **3 753 задачи**.
+
 ---
 
 ## 4. Семантическое заземление (Semantic Grounding)
@@ -179,33 +181,44 @@ python3 -m unittest discover -s tests -v
 
 ### 5.9. `benchmark_builder.py` (финальный датасет)
 
-Две части датасета описаны в коде как данные, а не как циклы по всему `data/planbench_data`:
+Две части датасета описаны в коде как данные, а не как циклы по всему `data/`:
 
 *   **`EXPANSION_GRID`** — 27 конфигураций, слаг `config_slug(add_actions, add_types, add_predicates)`;
 *   **`TOPOLOGIES`** — 35 записей `{topology_id, rel_path, family, group, description, ...params}`. Состав: 24 сценария (`linear`, `bottleneck_low/high`, `chain_low/high`, `mesh_high` × 20/60 действий × 5/20 веток), 4 graph/tree (`depth 3/5` × `node_branches 2/4`), 4 graph+sync (`cross_sync`/`long_range` low/high на depth 5), `producer_consumer_b5_cycles3` и 2 cycles-кейса (`battery_low` 299 шагов, `loc_high` 202 шага).
 
+Версии данных заданы реестром `DATASET_VARIANTS` (`base`, `shuffled`, `suboptimal`, `suboptimal_config_3_2_3_4`); `DEFAULT_VARIANT_IDS` содержит все четыре id, `VARIANT_BY_ID` даёт доступ по id. `base` пишет в исторический `output/benchmark`, остальные — в `output/benchmark_variants/<variant_id>`.
+
 Функции:
 
-*   `validate_topologies(...)` — проверяет уникальность `topology_id` и наличие `domain.pddl` / `problem.pddl` / `gold_plan.txt` в каждой исходной папке;
-*   `build_dataset(...)` — публичная точка входа: валидирует топологии и пак, строит пары «топология × конфигурация», затем выполняет фазу 1 (`process_task_folder` → `abstract/`) и фазу 2 (`apply_semantics_and_replan` → `semantic/`);
+*   `validate_topologies(topologies, source_root)` — проверяет уникальность `topology_id` и наличие `domain.pddl` / `problem.pddl` / `gold_plan.txt` в каждой исходной папке;
+*   `split_valid_topologies(...)` — отделяет топологии, у которых обязательный файл существует, но пуст (битый `graph_d3_b4` в `suboptimal_config_3_2_3_4`), и возвращает их список для общего summary вместо падения всей матрицы;
+*   `build_dataset(...)` — публичная точка входа для одной версии: валидирует топологии и пак, строит пары «топология × конфигурация», затем выполняет фазу 1 (`process_task_folder` → `abstract/`) и фазу 2 (`apply_semantics_and_replan` → `semantic/`); параметр `scope` позволяет пометить срез как `full`, если топологии были отфильтрованы заранее;
+*   `build_variants(...)` — прогоняет выбранные версии подряд тем же `build_dataset` и пишет общий `output/benchmark_variants/summary.json`: `status_counts`, `selected_tasks`, `failures` с полем `variant`, `excluded_topologies`, несовпадения длин планов;
+*   `resolve_variant_ids(...)` / `variant_output_root(...)` — нормализация `all` / `base,shuffled` и вычисление каталога версии;
 *   `_execute_jobs(...)` — `ProcessPoolExecutor` с `fork`-контекстом (работает и из Jupyter), последовательный режим при `workers=1`;
 *   `_overall_status`, `_semantic_ready`, `_semantic_is_fresh` — resume-политика: готовые и не устаревшие артефакты переиспользуются, `--force-expand` / `--force-semantic` / `--force` перегенерируют стадию;
 *   `_summarise(...)` — `summary.json`: `status_counts`, `by_family`, `by_config`, `plan_lengths_by_topology`, `inconsistent_plan_lengths`, `failures`.
 
-Параметры: `--workers`, `--only` (точный id или префикс с `*`), `--limit`, `--verify-planner {none,sample,all}`, `--pack`, `--seed`, `--planner-timeout`, `--skip-expand`, `--skip-semantic`, `--progress-every`. `sample` независимо перерешает планировщиком baseline (`a00_t00_p00`) и максимальную ячейку (`a15_t07_p08`) для каждой топологии.
+Параметры: `--variants` (по умолчанию `all`; можно `base,shuffled`), `--variants-root` (по умолчанию `output/benchmark_variants`), `--workers`, `--only` (точный id или префикс с `*`), `--limit`, `--verify-planner {none,sample,all}`, `--pack`, `--seed`, `--planner-timeout`, `--skip-expand`, `--skip-semantic`, `--progress-every`. `--source-root` включает legacy-режим одного источника и переопределяет `--variants`. `sample` независимо перерешает планировщиком baseline (`a00_t00_p00`) и максимальную ячейку (`a15_t07_p08`) для каждой топологии.
 
 Выход:
 
 ```
-output/benchmark/
+output/benchmark/                          # base
     abstract/<topology_id>/<config>/{domain.pddl,problem.pddl,gold_plan.txt,expander_result.json}
     semantic/<topology_id>/<config>/{domain.pddl,problem.pddl,gold_plan.txt,mapping.json,report.json}
     manifest.csv
     summary.json          # полная матрица
     summary_partial.json  # срезы --only/--limit
+
+output/benchmark_variants/
+    shuffled/...                       # тот же layout
+    suboptimal/...
+    suboptimal_config_3_2_3_4/...      # 34 топологии × 27
+    summary.json          # combined: status_counts/failures/excluded_topologies по версиям
 ```
 
-`output/` в `.gitignore`, поэтому в репозиторий попадает генератор, а не 145 MB PDDL-артефактов.
+`output/` в `.gitignore`, поэтому в репозиторий попадает генератор, а не PDDL-артефакты.
 
 ### 5.10. `shuffler.py` (перемешивание после экспансии)
 
@@ -370,6 +383,23 @@ python3 shuffler.py --input output/benchmark/abstract \
 *   **Plausibility (все валидные задачи вариантов)**: `_shuffled` — 154 задачи / 24 380 рёбер, `_suboptimal` — 154 / 20 596, `_config_3_2_3_4` — 153 / 24 360 (без битой задачи); во всех случаях 0 нарушений и 0 `unknown_*`.
 *   **Читаемость планов**: для `linear`/`chain`/`mesh` порядок веток branch 1 — `application_intake → underwriting_review → disbursement`; в graph/cycles планы остаются в пределах одной стадии (`application_intake_case_retail_branch_*`); в producer-consumer — `operator_<role>_<verb>` с монотонным шагом; в suboptimal исполняются `..._<verb>_rework → ..._<verb>_rework`, а «выдача кредита» не может предшествовать «рассмотрению заявки» по построению проверки.
 *   **Naming v2 (без чисел)**: пересканированы все 706 исходных `problem.pddl` из четырёх корней; в `mapping.objects` не осталось имён с цифрами, `fallbacks = 0`, максимальная длина имени — 83 (`MAX_NAME_LEN = 92`).
+
+### 7.4. Мульти-версионная сборка (2026-11-16)
+
+`benchmark_builder.py` собирает одну и ту же матрицу `35 × 27` для четырёх версий сета в одном запуске:
+
+| id | источник | артефакты | задач |
+|----|----------|-----------|-------|
+| `base` | `data/planbench_data` | `output/benchmark` | 945 |
+| `shuffled` | `data/planbench_data_shuffled` | `output/benchmark_variants/shuffled` | 945 |
+| `suboptimal` | `data/planbench_data_suboptimal` | `output/benchmark_variants/suboptimal` | 945 |
+| `suboptimal_config_3_2_3_4` | `data/planbench_data_suboptimal_config_3_2_3_4` | `output/benchmark_variants/suboptimal_config_3_2_3_4` | 918 |
+
+*   **Smoke-тест `build_variants`**: четыре версии × топология `graph_d3_b2` (полные 27 конфигураций) — 108/108 `ok`, длины планов совпадают, P2/P3 = 0; каждый вариант получил свой `manifest.csv` / `summary.json`, общий `summary.json` записан, `failures = []`. Отдельный `limit=1`-прогон дал те же 4/4 `ok`.
+*   **Пустой исходник**: `graph_d3_b4` в detours-версии исключается до запуска (`empty problem.pddl`) и попадает в `excluded_topologies` общего summary; остальные 34 топологии собираются, `scope = full`, `expected_tasks = 918`.
+*   **Полная проверка вариантов (секция 7.3)**: 461/462 задачи `ok`, 69 336 рёбер планов, 0 нарушений порядка стадий/шагов, 0 `unknown_*`, 0 цифр в именах, `fallbacks = 0`.
+*   **Ноутбук**: раздел 6 собирает все версии через `build_variants`, затем независимо проверяет матрицу, файлы и P2/P3 по каждому `manifest.csv`; пример задачи печатается для каждой версии.
+*   **CLI**: `python3 benchmark_builder.py --workers 4` (все версии), `--variants base,shuffled`, `--variants-root output/my_variants`; `--source-root` оставлен для одиночного legacy-прогона.
 
 ---
 
