@@ -17,12 +17,14 @@ from benchmark_builder import (  # noqa: E402
     DEFAULT_VARIANT_IDS,
     DEFAULT_VARIANTS_ROOT,
     EXPANSION_GRID,
+    PLANNER_MODE,
     PREDICATE_VALUES,
     SAMPLE_VERIFY_CONFIGS,
     TOPOLOGIES,
     TYPE_VALUES,
     _matches_only,
     _verify_required,
+    parse_args,
     resolve_variant_ids,
     split_valid_topologies,
     validate_topologies,
@@ -131,6 +133,26 @@ class DatasetVariantTests(unittest.TestCase):
             [item["topology_id"] for item in excluded], ["graph_d3_b4"]
         )
         self.assertIn("empty problem.pddl", excluded[0]["reason"])
+
+
+class PlannerModeTests(unittest.TestCase):
+    def test_optimal_is_default(self):
+        args = parse_args([])
+        self.assertEqual(args.planner_mode, "optimal")
+        self.assertEqual(args.planner_mode, PLANNER_MODE)
+        self.assertEqual(args.planner_timeout, 300)
+
+    def test_no_timeout_is_accepted(self):
+        args = parse_args(["--planner-timeout", "0"])
+        self.assertEqual(args.planner_timeout, 0)
+
+    def test_legacy_mode_is_available(self):
+        args = parse_args(["--planner-mode", "lama-first"])
+        self.assertEqual(args.planner_mode, "lama-first")
+
+    def test_unknown_mode_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            parse_args(["--planner-mode", "greedy"])
 
 
 class RunSelectionTests(unittest.TestCase):

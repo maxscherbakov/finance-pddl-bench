@@ -17,9 +17,9 @@
 *   **`packs/finance_banking_v1.json`** — пак конфигурации: словари, шаблоны имён, lint-правила и regex-паттерны исходных имён.
 *   **`benchmark_builder.py`** — сборка финального датасета: реестр 35 отфильтрованных топологий, сетка экспандера 3×3×3, двухфазный resumable-прогон (`abstract` → `semantic`) и `manifest.csv` / `summary.json`.
 *   **`validation/`** — независимый харнесс сквозной проверки (P0–P5, `semantic_checks.py`) и `README.md`.
-*   **`tests/`** — unit/integration-тесты: `test_semantic_mapper.py` (10) и `test_benchmark_builder.py` (7), всего 17 тестов.
+*   **`tests/`** — unit/integration-тесты: 7 модулей, 64 теста (1 skip без готовых артефактов), включая `test_benchmark_builder.py` (15), `test_downward_utils.py` (5, оптимальный планировщик с моками) и `test_semantic_mapper.py` (14).
 
-Для верификации планов интегрирован `run_fast_downward` (A* с эвристикой LAMA-first).
+Для верификации планов интегрирован `run_fast_downward`; gold-планы датасета по умолчанию строит оптимальный `seq-opt-lmcut` (для ADL-доменов с аксиомами — допустимый `astar(cea())`). `LAMA-first` оставлен для быстрых проверок и legacy-воспроизведения.
 
 Мы расширяем 3 вектора сложности по **Правилу 80/20** (чтобы не забить контекст LLM, усложнения касаются только 20% узлов графа):
 
@@ -39,7 +39,7 @@
 
 Слаг конфигурации — `a<actions>_t<types>_p<preds>` (например, `a15_t07_p08` — максимальная ячейка, `a00_t00_p00` — абляционный baseline). Итого: 35 × 27 = **945 уникальных задач** (1 абстрактная + 1 семантическая версия на задачу).
 
-Матрица собирается для четырёх версий исходного сета: `base` — 945 задач, `shuffled` — 945, `suboptimal` — 945, `suboptimal_config_3_2_3_4` — 918 (топология `graph_d3_b4` исключена из-за пустого `problem.pddl`). Всего **3 753 задачи**.
+Матрица собирается для четырёх версий исходного сета: `base` — 945 задач, `shuffled` — 945, `suboptimal` — 945, `suboptimal_config_3_2_3_4` — 918 (топология `graph_d3_b4` исключена из-за пустого `problem.pddl`). Всего **3 753 задачи**. Исключённую топологию можно дособрать отдельной ячейкой ноутбука: `problem.pddl` берётся из версии `suboptimal`, где `domain.pddl` и `gold_plan.txt` побайтово совпадают, а планировщик запускается с `planner_timeout=0` (без таймаута). Результат пишется в `output/benchmark_variants/recovered/...` и не меняет основную матрицу.
 
 ---
 
@@ -95,8 +95,11 @@ process_task_folder(
     input_folder, output_folder, targets,
     planner_dir='downward', seed=42, suffix='common',
     debug=False, planner_timeout=300,
+    planner_fallback=FALLBACK_MODE, planner_mode='lama-first',
 )
 ```
+
+`planner_mode='optimal'` вызывает `run_optimal_planner(...)`, остальные значения сохраняют прежнее поведение alias/поиска. `benchmark_builder` явно передаёт `optimal`.
 
 ### 5.3. `downward_utils.py`
 
@@ -104,10 +107,18 @@ process_task_folder(
 run_fast_downward(
     domain_file, problem_file, plan_file='sas_plan',
     mode='lama-first', planner_dir='downward', timeout=300,
+    fallback_mode=None, fallback_timeout=None, require_optimal=False,
+)
+
+run_optimal_planner(
+    domain_file, problem_file, plan_file='sas_plan',
+    planner_dir='downward', timeout=300,
 )
 ```
 
-Возвращает словарь `{success, plan_content, steps, stdout, stderr}` (+ `timeout=True` при превышении лимита).
+Возвращает словарь `{success, plan_content, steps, stdout, stderr, returncode}` (+ `timeout=True` при превышении лимита). `timeout=None` или `0` отключает таймаут целиком.
+
+`run_optimal_planner` сначала запускает `seq-opt-lmcut`; если домен содержит аксиомы (ADL `forall`/`imply`) и cost partitioning отказывается, используется `astar(cea())`. Оба режима оптимальны. При `require_optimal=True` успехом считается только код `0`: коды `1/2/3` означают «план найден, но ресурсный лимит/доказательство оптимальности не завершено», и частичный `plan_file` удаляется. Greedy-fallback в оптимальном режиме не используется.
 
 ### 5.4. `semantic_mapper.py`
 Модуль разбит на слои:
@@ -199,7 +210,7 @@ python3 -m unittest discover -s tests -v
 *   `_overall_status`, `_semantic_ready`, `_semantic_is_fresh` — resume-политика: готовые и не устаревшие артефакты переиспользуются, `--force-expand` / `--force-semantic` / `--force` перегенерируют стадию;
 *   `_summarise(...)` — `summary.json`: `status_counts`, `by_family`, `by_config`, `plan_lengths_by_topology`, `inconsistent_plan_lengths`, `failures`.
 
-Параметры: `--variants` (по умолчанию `all`; можно `base,shuffled`), `--variants-root` (по умолчанию `output/benchmark_variants`), `--workers`, `--only` (точный id или префикс с `*`), `--limit`, `--verify-planner {none,sample,all}`, `--pack`, `--seed`, `--planner-timeout`, `--skip-expand`, `--skip-semantic`, `--progress-every`. `--source-root` включает legacy-режим одного источника и переопределяет `--variants`. `sample` независимо перерешает планировщиком baseline (`a00_t00_p00`) и максимальную ячейку (`a15_t07_p08`) для каждой топологии.
+Параметры: `--variants` (по умолчанию `all`; можно `base,shuffled`), `--variants-root` (по умолчанию `output/benchmark_variants`), `--workers`, `--only` (точный id или префикс с `*`), `--limit`, `--planner-mode {optimal,lama-first}` (по умолчанию `optimal`), `--planner-timeout` (`0` — без таймаута), `--verify-planner {none,sample,all}`, `--pack`, `--seed`, `--skip-expand`, `--skip-semantic`, `--progress-every`. `--source-root` включает legacy-режим одного источника и переопределяет `--variants`. `sample` независимо перерешает планировщиком baseline (`a00_t00_p00`) и максимальную ячейку (`a15_t07_p08`) для каждой топологии.
 
 Выход:
 
@@ -296,6 +307,9 @@ python3 shuffler.py --input output/benchmark/abstract \
 *   Добавлен `timeout`; при `subprocess.TimeoutExpired` возвращается `success=False, timeout=True`, а не падение наружу. `TimeoutExpired.stdout/stderr` могут быть `bytes` даже при `text=True` — теперь они нормализуются в строку (иначе был `TypeError: can't concat str to bytes`).
 *   Fast Downward пишет `output.sas`, `output` и другие файлы в cwd. Каждый запуск выполняется в собственной `tempfile.TemporaryDirectory(prefix='fd_run_')`, все пути делаются абсолютными — параллельная генерация больше не перезаписывает файлы друг друга.
 *   **Opt-in fallback.** Константа `FALLBACK_MODE = 'eager_greedy([ff()])'`; `run_fast_downward(..., fallback_mode=...)` повторяет запуск, если основной режим не дал плана. Fallback включён в `process_task_folder`, V6-перерешке (`semantic_validate`) и в `semantic_mapper._ground_folder`. Результат помечается полями `fallback_used` и `primary`. Причина: на `experiment_graph/depth_6/node_branches_4_cross_sync_low` LAMA-first не укладывается в 300 с из-за взрыва landmark-графа (5.4k landmark'ов, 3.5M порядков), а FF-greedy находит тот же план из 1364 шагов за ~22 с.
+*   **Оптимальный gold-планировщик.** `OPTIMAL_MODE = 'seq-opt-lmcut'`, `OPTIMAL_AXIOM_FALLBACK = 'astar(cea())'`, `run_optimal_planner(...)`. При `require_optimal=True` успех — только код `0` и непустой `plan_file`; коды `1/2/3` считаются ошибкой, а частичный план удаляется. Greedy-fallback не применяется. `_normalise_timeout` трактует `None`/`0`/отрицательное значение как «без таймаута».
+*   **Инвалидация старых кэшей.** `expander_result.json` теперь хранит `planner_mode`; `_abstract_matches_planner(...)` пересобирает abstract-артефакты без отметки `optimal`/`seq-opt-lmcut`, чтобы старые LAMA-планы не попали в оптимальный датасет.
+*   **V6 и неоптимальный LAMA.** `_semantic_ready(...)` больше не требует равенства длины независимой LAMA-перерешки: успешность перерешки обязательна, а `planner_length_mismatch` остаётся информационным. Иначе любой оптимальный gold-план инвалидировал бы semantic-кэш при resume.
 
 ### 6.4. Защитные проверки
 В `expand_actions` / `expand_predicates` добавлены проверки на отсутствие `:predicates`, `:init`, `next_task`, пустой список рёбер и т.п. — вместо `AttributeError` печатается предупреждение и расширение пропускается.
@@ -400,6 +414,13 @@ python3 shuffler.py --input output/benchmark/abstract \
 *   **Полная проверка вариантов (секция 7.3)**: 461/462 задачи `ok`, 69 336 рёбер планов, 0 нарушений порядка стадий/шагов, 0 `unknown_*`, 0 цифр в именах, `fallbacks = 0`.
 *   **Ноутбук**: раздел 6 собирает все версии через `build_variants`, затем независимо проверяет матрицу, файлы и P2/P3 по каждому `manifest.csv`; пример задачи печатается для каждой версии.
 *   **CLI**: `python3 benchmark_builder.py --workers 4` (все версии), `--variants base,shuffled`, `--variants-root output/my_variants`; `--source-root` оставлен для одиночного legacy-прогона.
+*   **Оптимальная перегенерация gold-планов (2026-11-17)**: `build_dataset` / `build_variants` / CLI получили `planner_mode` (`optimal` по умолчанию) и `--planner-timeout 0` (без лимита). Полный ночной прогон:
+    ```bash
+    python3 benchmark_builder.py --workers 4 \
+        --planner-mode optimal --planner-timeout 0 --force --verify-planner none
+    ```
+    `--force` перегенерирует и abstract, и semantic. Старые abstract-кэши без `planner_mode` инвалидируются автоматически.
+*   **Досборка `graph_d3_b4`**: отдельная ячейка после раздела 6 в `main.ipynb` (`RECOVERY_CONFIGS = None` — все 27 конфигураций, список — выборочно). Она копирует `problem.pddl` из `suboptimal`, проверяет SHA-256 совпадение `domain.pddl`/`gold_plan.txt`, запускает `planner_timeout=0` и пишет в `output/benchmark_variants/recovered/suboptimal_config_3_2_3_4/graph_d3_b4/`.
 
 ---
 
@@ -474,12 +495,15 @@ python3 semantic_mapper.py \
     python3 validation/pipeline_validation.py --level all --workers 6          # полный прогон
     python3 validation/pipeline_validation.py --level all --reuse --workers 6  # только переоценка готовых артефактов
     ```
-*   Финальный датасет **собран** (см. 7.2): 35 топологий × 27 конфигураций = 945 задач, все `ok`/`6/6`. Пересборка:
+*   Финальный датасет **собран** (см. 7.2): 35 топологий × 27 конфигураций = 945 задач, все `ok`/`6/6`. Для **оптимальных** gold-планов пересборка:
     ```bash
-    python3 benchmark_builder.py --workers 4 --verify-planner sample
-    python3 benchmark_builder.py --workers 2 --only graph_d5_b4 --limit 27  # точечный срез
+    python3 benchmark_builder.py --workers 4 \
+        --planner-mode optimal --planner-timeout 0 --force --verify-planner none
+    python3 benchmark_builder.py --workers 2 --only graph_d5_b4 --limit 27 \
+        --planner-mode optimal --force                               # точечный срез
     ```
+    Исключённая топология `graph_d3_b4` дособирается отдельной ячейкой ноутбука (см. 7.4).
 *   Следующий этап — прогон LLM-моделей по 945 задачам: вход `semantic/<topology_id>/<config>/{domain.pddl,problem.pddl}` (банковская терминология), эталон — `gold_plan.txt`; сравнивать длину/валидность плана. Отчёт по датасету — `output/benchmark/summary.json` + `manifest.csv`.
 *   При добавлении новых архитектур проверять, что в них есть действие с единственным `next_task`; иначе `expand_actions` корректно пропустит расширение с предупреждением.
-*   Для новых тяжёлых топологий использовать `planner_timeout`; если LAMA-first упирается в лимит, `planner_fallback` (`eager_greedy([ff()])`) подхватывает план. Для оптимальных проверок доменов с аксиомами использовать `astar(cea())`, а не `seq-opt-lmcut`.
+*   Для новых тяжёлых топологий использовать `planner_timeout` (`0` — без лимита). В режиме `planner_mode='optimal'` greedy-fallback отключён: если оптимальный поиск не завершился, задача честно помечается ошибкой, а не получает неоптимальный план. Для доменов с аксиомами использовать `astar(cea())`, а не `seq-opt-lmcut`.
 *   Новые правила именования/лексику добавлять в пак, а не в код; после правки пака поднимать `version` и прогонять `tests/test_semantic_mapper.py`.

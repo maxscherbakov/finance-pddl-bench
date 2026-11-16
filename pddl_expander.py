@@ -2,7 +2,12 @@ import os
 import copy
 import random
 
-from downward_utils import run_fast_downward, FALLBACK_MODE
+from downward_utils import (
+    FALLBACK_MODE,
+    OPTIMAL_MODE,
+    run_fast_downward,
+    run_optimal_planner,
+)
 from pddl_parser import (
     parse_pddl,
     unparse_pddl,
@@ -607,7 +612,11 @@ def _is_define_form(ast):
     )
 
 
-def process_task_folder(input_folder, output_folder, targets, planner_dir='downward', seed=42, suffix='common', debug=False, planner_timeout=300, planner_fallback=FALLBACK_MODE):
+def process_task_folder(
+    input_folder, output_folder, targets, planner_dir='downward', seed=42,
+    suffix='common', debug=False, planner_timeout=300,
+    planner_fallback=FALLBACK_MODE, planner_mode='lama-first',
+):
     # Фиксируем сид для 100% воспроизводимости бенчмарка
     random.seed(seed)
     output_folder = os.path.join(output_folder, suffix)
@@ -652,16 +661,28 @@ def process_task_folder(input_folder, output_folder, targets, planner_dir='downw
     with open(out_problem, 'w', encoding='utf-8') as f:
         f.write(unparse_pddl(new_prob_ast))
 
-    # Запускаем планировщик, чтобы сгенерировать ГОЛД ПЛАН
-    result = run_fast_downward(
-        domain_file=out_domain, 
-        problem_file=out_problem, 
-        plan_file=out_plan, 
-        mode='lama-first',
-        planner_dir=planner_dir,
-        timeout=planner_timeout,
-        fallback_mode=planner_fallback,
-    )
+    # Запускаем планировщик, чтобы сгенерировать ГОЛД ПЛАН.
+    # ``planner_mode='optimal'`` guarantees a minimum-cost plan (and therefore
+    # a minimum-length plan for these unit-cost tasks); any other value keeps
+    # the historical alias / search string behaviour.
+    if planner_mode == 'optimal' or planner_mode == OPTIMAL_MODE:
+        result = run_optimal_planner(
+            domain_file=out_domain,
+            problem_file=out_problem,
+            plan_file=out_plan,
+            planner_dir=planner_dir,
+            timeout=planner_timeout,
+        )
+    else:
+        result = run_fast_downward(
+            domain_file=out_domain,
+            problem_file=out_problem,
+            plan_file=out_plan,
+            mode=planner_mode,
+            planner_dir=planner_dir,
+            timeout=planner_timeout,
+            fallback_mode=planner_fallback,
+        )
     
     if result['success']:
         print(f"[OK] Сгенерировано: {output_folder} | Длина плана: {result['steps']}")

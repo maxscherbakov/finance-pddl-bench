@@ -107,3 +107,28 @@ instance (`:objects`, `:init`, optionally `:predicates`/`:action`), verifies
 that the structure is unchanged, and checks that the semantic mapping is
 identical before and after the shuffle. See the module docstring and
 `context.md` §5.10 for the full contract; `tests/test_shuffler.py` covers it.
+
+## Optimal gold-plan regeneration
+
+`benchmark_builder.py` generates gold plans with an optimal planner by default
+(`--planner-mode optimal`): `seq-opt-lmcut`, falling back to the admissible
+`astar(cea())` when ADL preconditions compile to axioms. With
+`--planner-timeout 0` the subprocess timeout is disabled, which is the intended
+mode for the overnight rebuild:
+
+```bash
+python3 benchmark_builder.py --workers 4 \
+    --planner-mode optimal --planner-timeout 0 --force --verify-planner none
+```
+
+An optimal run accepts only Fast Downward exit code `0`; codes `1/2/3` mean the
+optimality proof did not finish, so the partial plan is deleted and the task is
+reported as failed. Old abstract caches without `planner_mode: optimal` in
+`expander_result.json` are invalidated automatically.
+
+`suboptimal_config_3_2_3_4/graph_d3_b4` has an empty source `problem.pddl` and
+is excluded from the main matrix. `main.ipynb` contains a separate cell that
+copies `problem.pddl` from the byte-identical `suboptimal` topology, verifies
+`domain.pddl`/`gold_plan.txt` with SHA-256, and runs the planner with no
+timeout. Its output goes to `output/benchmark_variants/recovered/...` and does
+not modify the main dataset.
