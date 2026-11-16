@@ -385,13 +385,16 @@ def check_chain_order(
                 continue
             worker = re.sub(r"_step_\d+.*$", "", target)
             if worker in last_step:
-                expected_next = last_step[worker] + 1
-                if number != 0 and number != expected_next:
-                    if not (number < last_step[worker] and worker in reset_workers):
+                previous = last_step[worker]
+                # Suboptimal datasets contain shortcut edges, so a chain may
+                # legally skip steps (2 -> 4).  Only a backwards move is an
+                # error; a reset to 0 or an explicit reset worker may lower it.
+                if number != 0 and number <= previous:
+                    if not (number < previous and worker in reset_workers):
                         issues.append(_issue(
                             "P2.3",
-                            f"worker chain {worker!r} jumps from step "
-                            f"{last_step[worker]} to {number}",
+                            f"worker chain {worker!r} goes backwards from step "
+                            f"{previous} to {number}",
                             task=target,
                         ))
             last_step[worker] = number

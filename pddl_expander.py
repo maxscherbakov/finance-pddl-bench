@@ -597,6 +597,16 @@ class PDDLExpander:
 # ==========================================
 # 3. Пайплайн запуска
 # ==========================================
+def _is_define_form(ast):
+    """True when ``parse_pddl`` returned a real ``(define ...)`` form."""
+    return (
+        isinstance(ast, list)
+        and len(ast) >= 2
+        and isinstance(ast[0], str)
+        and ast[0].lower() == "define"
+    )
+
+
 def process_task_folder(input_folder, output_folder, targets, planner_dir='downward', seed=42, suffix='common', debug=False, planner_timeout=300, planner_fallback=FALLBACK_MODE):
     # Фиксируем сид для 100% воспроизводимости бенчмарка
     random.seed(seed)
@@ -610,6 +620,24 @@ def process_task_folder(input_folder, output_folder, targets, planner_dir='downw
         dom_ast = parse_pddl(f.read())
     with open(in_problem, 'r', encoding='utf-8') as f:
         prob_ast = parse_pddl(f.read())
+
+    if not _is_define_form(dom_ast) or not _is_define_form(prob_ast):
+        # A few upstream folders are incomplete (e.g. an empty problem.pddl).
+        # Fail before writing ``()`` and before invoking the planner.
+        broken = []
+        if not _is_define_form(dom_ast):
+            broken.append('domain.pddl')
+        if not _is_define_form(prob_ast):
+            broken.append('problem.pddl')
+        message = f"invalid PDDL input ({', '.join(broken)} is empty or not a (define ...) form)"
+        print(f"[FAIL] {message}: {input_folder}")
+        return {
+            'success': False,
+            'steps': 0,
+            'error': message,
+            'timeout': False,
+            'fallback_used': False,
+        }
 
     expander = PDDLExpander(dom_ast, prob_ast, targets, debug=debug, main_seed=seed)    
 

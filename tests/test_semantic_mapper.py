@@ -225,6 +225,43 @@ class ValidationTests(unittest.TestCase):
                 self.assertEqual(plan_report["unmapped_actions"], [])
                 self.assertEqual(plan_report["unmapped_objects"], [])
 
+    def test_planner_length_mismatch_is_not_fatal(self):
+        from unittest.mock import patch
+
+        folder = FAMILY_DIRS[0]
+        domain, problem, plan = _load_folder(folder)
+        mapping = build_mapping(extract_profile(domain, problem), self.pack)
+        themed_domain, themed_problem = apply_mapping(domain, problem, mapping)
+        themed_plan, plan_report = rename_plan(plan, mapping)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, ast in (
+                ("domain.pddl", themed_domain),
+                ("problem.pddl", themed_problem),
+            ):
+                with open(os.path.join(tmp, name), "w", encoding="utf-8") as handle:
+                    handle.write(unparse_pddl(ast))
+            with open(os.path.join(tmp, "gold_plan.txt"), "w", encoding="utf-8") as handle:
+                handle.write(themed_plan)
+
+            fake = {"success": True, "steps": count_plan_steps(plan) + 1, "timeout": False}
+            with patch("downward_utils.run_fast_downward", return_value=fake):
+                report = validate_instance(
+                    os.path.join(folder, "domain.pddl"),
+                    os.path.join(folder, "problem.pddl"),
+                    os.path.join(folder, "gold_plan.txt"),
+                    tmp,
+                    mapping,
+                    pack=self.pack,
+                    verify_planner=True,
+                    plan_report=plan_report,
+                )
+
+        v6 = report["checks"]["V6_plan"]
+        self.assertEqual(report["status"], "ok", report)
+        self.assertEqual(v6["status"], "ok")
+        self.assertTrue(v6["details"]["planner_length_mismatch"])
+
     def test_determinism(self):
         folder = FAMILY_DIRS[0]
         domain, problem, plan = _load_folder(folder)

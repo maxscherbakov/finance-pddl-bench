@@ -466,6 +466,9 @@ def _expand_one(task: Dict[str, Any]) -> Dict[str, Any]:
                 planner_timeout=task["planner_timeout"],
             )
 
+        if not planned.get("success") and planned.get("error"):
+            raise RuntimeError(planned["error"])
+
         if not _abstract_ready(abstract_dir):
             raise RuntimeError(
                 "planner produced no non-empty gold_plan.txt"

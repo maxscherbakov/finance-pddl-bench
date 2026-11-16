@@ -260,8 +260,14 @@ def _check_v6_plan(
             if not result.get("success"):
                 return _failed(details)
             if result.get("steps") != steps_before:
+                # LAMA-first is not an optimal planner, and the suboptimal
+                # datasets contain intentionally non-optimal gold plans.  A
+                # different length only means the re-solve found another valid
+                # plan, so record it as information instead of failing V6.
                 details["planner_length_mismatch"] = True
-                return _failed(details)
+                details["planner_length_note"] = (
+                    "non-optimal planner found a valid plan of a different length"
+                )
 
     return _ok(details)
 
