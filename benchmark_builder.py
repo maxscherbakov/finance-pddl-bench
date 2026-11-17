@@ -127,6 +127,12 @@ CYCLIC_OPTIMAL_FALLBACKS = {
     "cycles_b20_battery_low": "battery",
     "cycles_b20_loc_high": "location",
 }
+# Generic optimal search explodes on ``producer_consumer`` because every main
+# step can reset a worker branch.  The structural handler builds a shortest-path
+# plan over the main DAG and proves it optimal against the same bound.
+PRODUCER_CONSUMER_OPTIMAL = {
+    "producer_consumer_b5_cycles3": "producer_consumer",
+}
 
 ACTION_VALUES = (0, 5, 15)
 TYPE_VALUES = (0, 3, 7)
@@ -638,6 +644,7 @@ def _expand_one(task: Dict[str, Any]) -> Dict[str, Any]:
                 planner_timeout=task["planner_timeout"],
                 planner_mode=task["planner_mode"],
                 cyclic_kind=task.get("cyclic_kind"),
+                producer_kind=task.get("producer_kind"),
             )
 
         if not planned.get("success"):
@@ -671,6 +678,8 @@ def _expand_one(task: Dict[str, Any]) -> Dict[str, Any]:
             "planner_mode": task["planner_mode"],
             "optimal_proof": planned.get("optimal_proof"),
             "lower_bound": planned.get("lower_bound"),
+            "main_steps": planned.get("main_steps"),
+            "worker_steps": planned.get("worker_steps"),
             "lama_steps": planned.get("lama_steps"),
             "source_steps": planned.get("source_steps"),
             "primary": planned.get("primary"),
@@ -1260,6 +1269,9 @@ def build_dataset(
                 "planner_timeout": planner_timeout,
                 "planner_mode": planner_mode,
                 "cyclic_kind": CYCLIC_OPTIMAL_FALLBACKS.get(
+                    topology["topology_id"]
+                ),
+                "producer_kind": PRODUCER_CONSUMER_OPTIMAL.get(
                     topology["topology_id"]
                 ),
                 "force": force_expand,

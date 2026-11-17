@@ -16,6 +16,11 @@ from pddl_parser import (
 )
 from cyclic_utils import lower_bound as cyclic_lower_bound
 from cyclic_utils import source_optimal_plan
+from producer_consumer_utils import StructureError as ProducerStructureError
+from producer_consumer_utils import optimal_plan as producer_consumer_plan
+from producer_consumer_utils import (
+    rewrite_source_plan as rewrite_producer_consumer_source_plan,
+)
 
 
 # ==========================================
@@ -706,11 +711,146 @@ def _run_cyclic_optimal(
     }
 
 
+def _run_producer_consumer_optimal(
+    input_folder, out_domain, out_problem, out_plan,
+    new_dom_ast, new_prob_ast, producer_kind,
+    planner_dir, planner_timeout,
+):
+    """Prove optimality structurally, with LAMA/source safety nets.
+
+    ``producer_consumer`` has a small main DAG and independent worker branches
+    that are reset after every main step.  The structural solver builds a plan
+    and a shortest-path lower bound; when the two lengths agree, the plan is
+    optimal by construction.  If the structural check does not apply, the
+    handler falls back to LAMA-first and then to the rewritten source plan,
+    accepting either only when it matches the same lower bound.  A plan that
+    is not proven optimal is never left on disk.
+    """
+    if producer_kind != 'producer_consumer':
+        raise ValueError(f'unknown producer kind: {producer_kind!r}')
+
+    structural = None
+    try:
+        structural = producer_consumer_plan(new_dom_ast, new_prob_ast)
+    except ProducerStructureError as exc:
+        structural = {
+            'success': False,
+            'lower_bound': None,
+            'reason': f'structure check failed: {exc}',
+        }
+
+    bound = structural.get('lower_bound')
+
+    if structural.get('success'):
+        with open(out_plan, 'w', encoding='utf-8') as handle:
+            handle.write(structural['plan_content'])
+        return {
+            'success': True,
+            'steps': structural['steps'],
+            'plan_content': structural['plan_content'],
+            'stdout': '',
+            'stderr': '',
+            'returncode': 0,
+            'timeout': False,
+            'fallback_used': False,
+            'fallback_reason': None,
+            'optimal_proof': 'producer-consumer-shortest-path',
+            'lower_bound': bound,
+            'main_steps': structural.get('main_steps'),
+            'worker_steps': structural.get('worker_steps'),
+            'lama_steps': None,
+            'source_steps': None,
+        }
+
+    primary = {
+        'mode': 'structural',
+        'success': False,
+        'reason': structural.get('reason'),
+        'lower_bound': bound,
+    }
+
+    lama = run_fast_downward(
+        domain_file=out_domain,
+        problem_file=out_problem,
+        plan_file=out_plan,
+        mode='lama-first',
+        planner_dir=planner_dir,
+        # ``0`` means "no limit" for the primary planner.  A structural
+        # mismatch is unexpected, so keep this safety net bounded even then.
+        timeout=planner_timeout or 300,
+    )
+    if lama.get('success') and bound is not None and lama.get('steps') == bound:
+        lama = dict(lama)
+        lama['optimal_proof'] = 'lama-lower-bound'
+        lama['lower_bound'] = bound
+        lama['main_steps'] = None
+        lama['worker_steps'] = None
+        lama['lama_steps'] = lama.get('steps')
+        lama['source_steps'] = None
+        lama['fallback_used'] = True
+        lama['fallback_reason'] = 'structural-not-applicable'
+        lama['primary'] = primary
+        return lama
+
+    fallback = rewrite_producer_consumer_source_plan(
+        input_folder, new_dom_ast, new_prob_ast, bound
+    )
+    if fallback.get('success'):
+        with open(out_plan, 'w', encoding='utf-8') as handle:
+            handle.write(fallback['plan_content'])
+        return {
+            'success': True,
+            'steps': fallback['steps'],
+            'plan_content': fallback['plan_content'],
+            'stdout': lama.get('stdout', ''),
+            'stderr': lama.get('stderr', ''),
+            'returncode': lama.get('returncode'),
+            'timeout': False,
+            'fallback_used': True,
+            'fallback_reason': 'structural-and-lama-not-optimal',
+            'primary': primary,
+            'optimal_proof': 'source-lower-bound',
+            'lower_bound': bound,
+            'main_steps': None,
+            'worker_steps': None,
+            'lama_steps': lama.get('steps'),
+            'source_steps': fallback['steps'],
+        }
+
+    # Never leave a non-optimal (or absent) plan behind.
+    if os.path.exists(out_plan):
+        os.remove(out_plan)
+    return {
+        'success': False,
+        'steps': 0,
+        'plan_content': '',
+        'stdout': lama.get('stdout', ''),
+        'stderr': lama.get('stderr', ''),
+        'returncode': lama.get('returncode'),
+        'timeout': bool(lama.get('timeout', False)),
+        'fallback_used': False,
+        'fallback_reason': 'structural-and-lama-not-optimal',
+        'primary': primary,
+        'optimal_proof': None,
+        'lower_bound': bound,
+        'main_steps': None,
+        'worker_steps': None,
+        'lama_steps': lama.get('steps'),
+        'source_steps': fallback.get('steps'),
+        'error': (
+            'no proven-optimal plan: '
+            f"structural={structural.get('reason')}; "
+            f"lama_steps={lama.get('steps')}; "
+            f"source={fallback.get('reason')}"
+        ),
+    }
+
+
 def process_task_folder(
     input_folder, output_folder, targets, planner_dir='downward', seed=42,
     suffix='common', debug=False, planner_timeout=300,
     planner_fallback=FALLBACK_MODE, planner_mode='lama-first',
-    cyclic_kind=None,
+    cyclic_kind=None, producer_kind=None,
 ):
     # Фиксируем сид для 100% воспроизводимости бенчмарка
     random.seed(seed)
@@ -761,6 +901,21 @@ def process_task_folder(
     # a minimum-length plan for these unit-cost tasks); any other value keeps
     # the historical alias / search string behaviour.
     if (
+        (planner_mode == 'optimal' or planner_mode == OPTIMAL_MODE)
+        and producer_kind
+    ):
+        result = _run_producer_consumer_optimal(
+            input_folder=input_folder,
+            out_domain=out_domain,
+            out_problem=out_problem,
+            out_plan=out_plan,
+            new_dom_ast=new_dom_ast,
+            new_prob_ast=new_prob_ast,
+            producer_kind=producer_kind,
+            planner_dir=planner_dir,
+            planner_timeout=planner_timeout,
+        )
+    elif (
         (planner_mode == 'optimal' or planner_mode == OPTIMAL_MODE)
         and cyclic_kind
     ):

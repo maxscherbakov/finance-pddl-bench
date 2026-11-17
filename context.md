@@ -96,10 +96,11 @@ process_task_folder(
     planner_dir='downward', seed=42, suffix='common',
     debug=False, planner_timeout=300,
     planner_fallback=FALLBACK_MODE, planner_mode='lama-first',
+    cyclic_kind=None, producer_kind=None,
 )
 ```
 
-`planner_mode='optimal'` вызывает `run_optimal_planner(...)`, остальные значения сохраняют прежнее поведение alias/поиска. `benchmark_builder` явно передаёт `optimal`.
+`planner_mode='optimal'` вызывает `run_optimal_planner(...)`, остальные значения сохраняют прежнее поведение alias/поиска. `benchmark_builder` явно передаёт `optimal`. `cyclic_kind` включает обработчик циклических топологий, `producer_kind="producer_consumer"` — структурный обработчик `producer_consumer` (см. 6.3).
 
 ### 5.3. `downward_utils.py`
 
@@ -317,6 +318,13 @@ python3 shuffler.py --input output/benchmark/abstract \
     4. иначе `cyclic_utils.source_optimal_plan(...)` берёт исходный `gold_plan.txt`, заменяет `execute_task` на `execute_task_clone_k` для `transition_mode`-рёбер, проверяет план симулятором и требует совпадения с нижней оценкой; поле `optimal_proof = "source-lower-bound"`;
     5. если ни один путь не дал доказательства, задача падает, а неоптимальный план удаляется.
     Это покрывает все четыре версии сета: для `base`/`shuffled` оптимум 299/202, для `suboptimal` — 239/162, для detours — 299/202.
+*   **`producer_consumer` (структурный оптимум).** Для `producer_consumer_b5_cycles3` общий оптимальный A* зависает: main-шаги сбрасывают worker-ветки, и `seq-opt-lmcut` перебирает миллионы состояний. `PRODUCER_CONSUMER_OPTIMAL = {"producer_consumer_b5_cycles3": "producer_consumer"}` включает модуль `producer_consumer_utils.py`:
+    1. проверяется структура: один leaf на ветку, worker-рёбра не пересекают ветки, `step_0` не сбрасывается, у каждого main-шага есть `requires_cycle`, цель — один `task_completed`;
+    2. для каждой ветки BFS считает `d(leaf)` — кратчайший worker-путь от `step_0` до leaf;
+    3. по main-DAG ищется кратчайший путь из стартового узла в цель, где вход в `v` стоит `1 + d(branch(v))`; это точная нижняя оценка;
+    4. план строится как worker-путь + `execute_main_and_reset` (или `_clone_k` для `transition_mode`-ребра) и проверяется ADL-симулятором, поддерживающим `forall/when`-сброс;
+    5. принимается только план, у которого `len(plan) == lower_bound`; поле `optimal_proof = "producer-consumer-shortest-path"`. Иначе fallback: LAMA-first (проверка длины по той же оценке, `lama-lower-bound`), затем переписанный исходный план (`source-lower-bound`), иначе задача падает без файла плана.
+    Ожидаемые оптимумы: `base`/`shuffled` 90, `suboptimal` 65, detours 90; они одинаковы для всех 27 конфигураций каждой версии. Проверено 108/108 задач (4 версии × 27 конфигураций) примерно за 0.5 с. В `expander_result.json` дополнительно пишутся `main_steps` и `worker_steps`.
 
 ### 6.4. Защитные проверки
 В `expand_actions` / `expand_predicates` добавлены проверки на отсутствие `:predicates`, `:init`, `next_task`, пустой список рёбер и т.п. — вместо `AttributeError` печатается предупреждение и расширение пропускается.
@@ -428,6 +436,7 @@ python3 shuffler.py --input output/benchmark/abstract \
     ```
     `--force` перегенерирует и abstract, и semantic. Старые abstract-кэши без `planner_mode` инвалидируются автоматически.
 *   **Циклические топологии**: `cycles_b20_battery_low` и `cycles_b20_loc_high` не запускают общий оптимальный A* — для них работает LAMA + проверка по нижней оценке + исходный план как доказанный fallback (см. 6.3). В `expander_result.json` появляются `optimal_proof`, `lower_bound`, `lama_steps`, `source_steps`; старые кэши без `planner_mode` всё равно инвалидируются.
+*   **`producer_consumer`**: `producer_consumer_b5_cycles3` тоже не идёт в общий A* — структурный решатель строит план по main-DAG и доказывает его оптимальность (см. 6.3), поэтому `--planner-timeout 0` для этой топологии больше не приводит к зависанию. В `expander_result.json` к тем же полям добавляются `main_steps` и `worker_steps`.
 *   **Досборка `graph_d3_b4`**: отдельная ячейка после раздела 6 в `main.ipynb` (`RECOVERY_CONFIGS = None` — все 27 конфигураций, список — выборочно). Она копирует `problem.pddl` из `suboptimal`, проверяет SHA-256 совпадение `domain.pddl`/`gold_plan.txt`, запускает `planner_timeout=0` и пишет в `output/benchmark_variants/recovered/suboptimal_config_3_2_3_4/graph_d3_b4/`.
 
 ---

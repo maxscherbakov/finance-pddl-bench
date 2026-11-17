@@ -137,6 +137,19 @@ LAMA plan is optimal (`optimal_proof = lama-lower-bound`). Otherwise the source
 and accepted only if it also matches the bound (`source-lower-bound`). A
 non-optimal plan is never kept.
 
+The `producer_consumer_b5_cycles3` topology is handled by a structural exact
+solver instead of the generic search. Every main step needs the leaf of a worker
+branch and then resets that branch, so each use of a branch costs its shortest
+worker path and the optimum is a shortest path over the main DAG with node cost
+`1 + d(branch)`. `producer_consumer_utils.optimal_plan` builds that plan,
+validates it with an ADL simulator (including the `forall/when` reset), and
+accepts it only when its length equals the bound
+(`optimal_proof = producer-consumer-shortest-path`). If the structure does not
+match, the handler falls back to LAMA-first (`lama-lower-bound`) and then to the
+rewritten source plan (`source-lower-bound`); an unproven plan is deleted. The
+expected optima are 90 (`base`, `shuffled`), 65 (`suboptimal`) and 90 (detours)
+for every expansion configuration.
+
 `suboptimal_config_3_2_3_4/graph_d3_b4` has an empty source `problem.pddl` and
 is excluded from the main matrix. `main.ipynb` contains a separate cell that
 copies `problem.pddl` from the byte-identical `suboptimal` topology, verifies

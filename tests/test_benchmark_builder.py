@@ -20,6 +20,7 @@ from benchmark_builder import (  # noqa: E402
     EXPANSION_GRID,
     PLANNER_MODE,
     PREDICATE_VALUES,
+    PRODUCER_CONSUMER_OPTIMAL,
     SAMPLE_VERIFY_CONFIGS,
     TOPOLOGIES,
     TYPE_VALUES,
@@ -145,6 +146,16 @@ class CyclicFallbackTests(unittest.TestCase):
                 "cycles_b20_loc_high": "location",
             },
         )
+
+
+class ProducerConsumerTests(unittest.TestCase):
+    def test_only_the_producer_topology_uses_the_structural_handler(self):
+        self.assertEqual(
+            PRODUCER_CONSUMER_OPTIMAL,
+            {"producer_consumer_b5_cycles3": "producer_consumer"},
+        )
+        topology_ids = {topology["topology_id"] for topology in TOPOLOGIES}
+        self.assertTrue(set(PRODUCER_CONSUMER_OPTIMAL) <= topology_ids)
 
 
 class PlannerModeTests(unittest.TestCase):
