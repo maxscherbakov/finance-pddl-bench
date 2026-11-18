@@ -247,6 +247,9 @@ def _build_topologies() -> List[Dict[str, Any]]:
     # 4 plain graph/tree cells: depth 3/5 x node branching 2/4.
     for depth in (3, 5):
         for node_branches in (2, 4):
+            if depth == 3 and node_branches == 4:
+                continue
+
             topologies.append(
                 _topology(
                     topology_id=f"graph_d{depth}_b{node_branches}",
@@ -322,6 +325,22 @@ def _build_topologies() -> List[Dict[str, Any]]:
                 description="cyclic loc_high, 20 branches (202-step plan)",
                 branches=20,
             ),
+            _topology(
+                topology_id=f"graph_d3_b4_cross_sync_high",
+                rel_path=(
+                    "experiment_graph/depth_3/"
+                    f"node_branches_4_cross_sync_high"
+                ),
+                family="graph_sync",
+                group="Graph + Sync",
+                description=(
+                    "depth 3 / node branches 4 with "
+                    f"{"cross_sync_high".replace('_', ' ')} edges"
+                ),
+                depth=3,
+                node_branches=4,
+                link_mode="cross_sync_high",
+            )
         ]
     )
 
