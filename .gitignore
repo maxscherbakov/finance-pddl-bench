@@ -8,3 +8,5 @@ metrics
 downward
 __pycache__
 output.sas
+.env
+test_models.ipynb
