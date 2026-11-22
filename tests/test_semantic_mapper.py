@@ -19,7 +19,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from pddl_parser import parse_pddl, unparse_pddl
-from semantic_mapper import (
+from step_generator.semantic_mapper import (
     DEFAULT_PACK_PATH,
     MAX_NAME_LEN,
     Mapping,
@@ -33,7 +33,7 @@ from semantic_mapper import (
     rename_plan,
     validate_pack,
 )
-from semantic_validate import (
+from step_generator.semantic_validate import (
     count_plan_steps,
     validate_instance,
     write_artifacts,
@@ -274,7 +274,10 @@ class ValidationTests(unittest.TestCase):
                 handle.write(themed_plan)
 
             fake = {"success": True, "steps": count_plan_steps(plan) + 1, "timeout": False}
-            with patch("downward_utils.run_fast_downward", return_value=fake):
+            with patch(
+                "step_generator.downward_utils.run_fast_downward",
+                return_value=fake,
+            ):
                 report = validate_instance(
                     os.path.join(folder, "domain.pddl"),
                     os.path.join(folder, "problem.pddl"),
@@ -310,7 +313,7 @@ class ValidationTests(unittest.TestCase):
 
 class RunnerTests(unittest.TestCase):
     def test_runner_manifest_and_resume(self):
-        from semantic_mapper import main
+        from step_generator.semantic_mapper import main
 
         with tempfile.TemporaryDirectory() as tmp:
             abstract_root = os.path.join(tmp, "abstract")

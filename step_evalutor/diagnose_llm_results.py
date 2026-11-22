@@ -24,11 +24,11 @@ from typing import Any
 
 import pandas as pd
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from metric_evalutor import (  # noqa: E402
+from step_evalutor.metric_evalutor import (  # noqa: E402
     PDDLStateSimulatorAdvanced,
     extract_plan_actions,
     parse_action_call,

@@ -2,7 +2,7 @@ import os
 import copy
 import random
 
-from downward_utils import (
+from step_generator.downward_utils import (
     FALLBACK_MODE,
     OPTIMAL_MODE,
     run_fast_downward,
@@ -14,11 +14,11 @@ from pddl_parser import (
     replace_pred_in_ast,
     add_to_precondition,
 )
-from cyclic_utils import lower_bound as cyclic_lower_bound
-from cyclic_utils import source_optimal_plan
-from producer_consumer_utils import StructureError as ProducerStructureError
-from producer_consumer_utils import optimal_plan as producer_consumer_plan
-from producer_consumer_utils import (
+from step_generator.cyclic_utils import lower_bound as cyclic_lower_bound
+from step_generator.cyclic_utils import source_optimal_plan
+from step_generator.producer_consumer_utils import StructureError as ProducerStructureError
+from step_generator.producer_consumer_utils import optimal_plan as producer_consumer_plan
+from step_generator.producer_consumer_utils import (
     rewrite_source_plan as rewrite_producer_consumer_source_plan,
 )
 
@@ -298,7 +298,7 @@ class PDDLExpander:
         # ==========================================
         # 3. Выбираем 20% тасок
         # ==========================================
-        task_objs = [obj for obj, t in obj_mapping.items() if t == 'task']
+        task_objs = sorted(obj for obj, t in obj_mapping.items() if t == 'task')
         if not task_objs: return
         
         num_to_replace = max(1, int(len(task_objs) * 0.2))
@@ -354,7 +354,9 @@ class PDDLExpander:
             return
 
         # Смотрим, есть ли активные маршруты клонов
-        active_clones = [c for c, tasks in getattr(self, 'clone_routes', {}).items() if tasks]
+        active_clones = sorted(
+            c for c, tasks in getattr(self, 'clone_routes', {}).items() if tasks
+        )
 
         # ==========================================
         # СЦЕНАРИЙ А: Есть клоны (Нормальное распределение)
@@ -410,6 +412,8 @@ class PDDLExpander:
         else:
             next_task_facts = [item for item in init_sec[1:] if isinstance(item, list) and item[0] == 'next_task']
             if not next_task_facts: return
+            # Канонический порядок: сид не должен зависеть от порядка :init.
+            next_task_facts.sort(key=lambda fact: tuple(str(part) for part in fact))
             
             num_to_replace = max(1, int(len(next_task_facts) * 0.2))
             sampled_facts = rng.sample(next_task_facts, num_to_replace)
@@ -506,6 +510,10 @@ class PDDLExpander:
                            if isinstance(item, list) and item[0] == 'next_task']
         if not next_task_facts:
             return
+        # Канонический порядок: выбор 20% рёбер не должен зависеть от того,
+        # в каком порядке `:init` записан в исходном файле (например, у
+        # перемешанного варианта датасета).
+        next_task_facts.sort(key=lambda fact: tuple(str(part) for part in fact))
 
         num_to_replace = max(1, int(len(next_task_facts) * 0.2))
         rng = random.Random(self.main_seed)
@@ -852,8 +860,9 @@ def process_task_folder(
     planner_fallback=FALLBACK_MODE, planner_mode='lama-first',
     cyclic_kind=None, producer_kind=None,
 ):
-    # Фиксируем сид для 100% воспроизводимости бенчмарка
-    random.seed(seed)
+    # Все случайные выборки ниже используют локальные RNG, засеянные от
+    # ``seed`` (``PDDLExpander.main_seed``).  Глобальное состояние ``random``
+    # намеренно не трогаем, чтобы не влиять на вызывающий код.
     output_folder = os.path.join(output_folder, suffix)
     os.makedirs(output_folder, exist_ok=True)
     

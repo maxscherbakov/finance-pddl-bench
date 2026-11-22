@@ -11,8 +11,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-import downward_utils  # noqa: E402
-from downward_utils import (  # noqa: E402
+import step_generator.downward_utils as downward_utils  # noqa: E402
+from step_generator.downward_utils import (  # noqa: E402
     OPTIMAL_AXIOM_FALLBACK,
     OPTIMAL_MODE,
     _normalise_timeout,

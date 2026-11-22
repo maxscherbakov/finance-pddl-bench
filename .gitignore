@@ -2,7 +2,9 @@
 thematic-domains-pddl-main
 metric
 data
-output
+output*
+output_old
+output_2
 spec
 metrics
 downward
@@ -10,3 +12,4 @@ __pycache__
 output.sas
 .env
 test_models.ipynb
+.env

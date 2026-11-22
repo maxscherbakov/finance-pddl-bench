@@ -19,16 +19,19 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from pddl_parser import parse_pddl  # noqa: E402
-from semantic_mapper import (  # noqa: E402
+from step_generator.downward_utils import run_optimal_planner  # noqa: E402
+from step_generator.pddl_expander import PDDLExpander  # noqa: E402
+from pddl_parser import parse_pddl, unparse_pddl  # noqa: E402
+from step_generator.semantic_mapper import (  # noqa: E402
     DEFAULT_PACK_PATH,
     build_mapping,
     extract_profile,
     load_pack,
 )
-from shuffler import (  # noqa: E402
+from step_generator.shuffler import (  # noqa: E402
     _section,
     _split_typed_objects,
+    shuffle_in_place,
     shuffle_instance,
     shuffle_tree,
     structure_signature,
@@ -40,6 +43,17 @@ SOURCE = os.path.join(
     "linear_without_semantic", "branches_5",
 )
 SECOND = os.path.join(DATA, "experiment_graph", "depth_3", "node_branches_2")
+SUBOPTIMAL = os.path.join(
+    ROOT, "data", "planbench_data_suboptimal",
+    "experiment_scenarios_3_phases", "20_actions_in_phase",
+    "linear_without_semantic", "branches_5",
+)
+DOWNWARD_DIR = os.path.join(ROOT, "downward")
+PLANNER_AVAILABLE = (
+    os.path.isfile(os.path.join(DOWNWARD_DIR, "fast-downward.py"))
+    and os.path.isdir(os.path.join(DOWNWARD_DIR, "builds", "release"))
+)
+EXPANDER_TARGETS = {"add_actions": 15, "add_types": 7, "add_predicates": 8}
 
 
 def _read_bytes(path):
@@ -104,6 +118,30 @@ class SingleInstanceTests(ShufflerTestCase):
         before_init = _section(before, ":init")[1:]
         after_init = _section(after, ":init")[1:]
         self.assertNotEqual(before_init, after_init)
+
+    def test_objects_of_one_type_share_a_line(self):
+        _, target, _ = self._shuffle("grouped")
+        text = _read_text(os.path.join(target, "problem.pddl"))
+        section = text.split("(:objects", 1)[1].split(")", 1)[0]
+        lines = [line.strip() for line in section.splitlines() if line.strip()]
+
+        types = []
+        multi_object_groups = []
+        for line in lines:
+            names, separator, type_name = line.rpartition(" - ")
+            self.assertTrue(separator, f"object line without a type: {line!r}")
+            objects = names.split()
+            self.assertTrue(objects, f"object line without names: {line!r}")
+            types.append(type_name)
+            if len(objects) > 1:
+                multi_object_groups.append((type_name, len(objects)))
+
+        # One declaration line per type, not one line per object.
+        self.assertEqual(len(types), len(set(types)), types)
+        self.assertTrue(
+            multi_object_groups,
+            "expected at least one type to group several objects on one line",
+        )
 
     def test_non_pddl_artifacts_are_copied_verbatim(self):
         source, target, _ = self._shuffle("copy")
@@ -220,6 +258,268 @@ class SingleInstanceTests(ShufflerTestCase):
         self.assertEqual(
             shuffle_instance(source, target, seed=42)["status"], "cached"
         )
+
+    def test_cache_is_seed_aware(self):
+        source = self._source_copy("cache_seed")
+        target = os.path.join(self.tmp, "out", "cache_seed")
+        fresh = os.path.join(self.tmp, "out", "cache_seed_fresh")
+        self.assertEqual(
+            shuffle_instance(
+                source, target, seed=42, instance_key="cache_seed"
+            )["status"],
+            "ok",
+        )
+        self.assertEqual(
+            shuffle_instance(
+                source, fresh, seed=7, instance_key="cache_seed"
+            )["status"],
+            "ok",
+        )
+        record = shuffle_instance(
+            source, target, seed=7, instance_key="cache_seed"
+        )
+        # A different seed must not be served from the seed=42 cache.
+        self.assertEqual(record["status"], "ok")
+        self.assertEqual(
+            _read_bytes(os.path.join(target, "problem.pddl")),
+            _read_bytes(os.path.join(fresh, "problem.pddl")),
+        )
+
+    def test_shuffle_is_independent_of_input_order(self):
+        first_source = self._source_copy("order_a")
+        second_source = os.path.join(self.tmp, "src", "order_b")
+        shutil.copytree(first_source, second_source)
+
+        problem_path = os.path.join(second_source, "problem.pddl")
+        ast = parse_pddl(_read_text(problem_path))
+        init = _section(ast, ":init")
+        init[1:] = list(reversed(init[1:]))
+        with open(problem_path, "w", encoding="utf-8") as handle:
+            handle.write(unparse_pddl(ast))
+
+        first = os.path.join(self.tmp, "out", "order_a")
+        second = os.path.join(self.tmp, "out", "order_b")
+        shuffle_instance(
+            first_source, first, seed=42, instance_key="order"
+        )
+        shuffle_instance(
+            second_source, second, seed=42, instance_key="order"
+        )
+        self.assertEqual(
+            _read_bytes(os.path.join(first, "problem.pddl")),
+            _read_bytes(os.path.join(second, "problem.pddl")),
+        )
+
+    def test_marker_records_seed_and_instance_key(self):
+        _, target, _ = self._shuffle("marker")
+        with open(
+            os.path.join(target, "shuffle.json"), encoding="utf-8"
+        ) as handle:
+            marker = json.load(handle)
+        self.assertEqual(marker["seed"], 42)
+        self.assertEqual(marker["instance_key"], "marker")
+        self.assertEqual(marker["status"], "ok")
+
+
+SYNTHETIC_DOMAIN = """(define (domain d)
+  (:requirements :typing)
+  (:types task mode)
+  (:predicates
+    (next_task ?a - task ?b - task)
+    (transition_mode ?a - task ?b - task ?m - mode)
+    (flag ?a - task))
+)
+"""
+
+
+def _synthetic_problem(tasks=20, modes=10):
+    objects = " ".join(f"a{i}" for i in range(tasks))
+    mode_objects = " ".join(f"mode_{i}" for i in range(modes))
+    next_facts = "\n    ".join(
+        f"(next_task a{i} a{i + 1})" for i in range(tasks - 1)
+    )
+    flag_facts = "\n    ".join(f"(flag a{i})" for i in range(tasks))
+    mode_facts = "\n    ".join(
+        f"(transition_mode a{i} a{i + 1} mode_{i})" for i in range(modes)
+    )
+    return (
+        "(define (problem p)\n"
+        "  (:domain d)\n"
+        f"  (:objects {objects} - task {mode_objects} - mode)\n"
+        "  (:init\n"
+        f"    {next_facts}\n"
+        f"    {flag_facts}\n"
+        f"    {mode_facts})\n"
+        "  (:goal (and (next_task a0 a1)))\n"
+        ")\n"
+    )
+
+
+class InPlaceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="shuffler_in_place_")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.domain = os.path.join(self.tmp, "domain.pddl")
+        self.problem = os.path.join(self.tmp, "problem.pddl")
+        with open(self.domain, "w", encoding="utf-8") as handle:
+            handle.write(SYNTHETIC_DOMAIN)
+        with open(self.problem, "w", encoding="utf-8") as handle:
+            handle.write(_synthetic_problem())
+
+    def test_transition_mode_facts_are_mixed_into_init(self):
+        before = structure_signature(
+            parse_pddl(_read_text(self.domain)),
+            parse_pddl(_read_text(self.problem)),
+        )
+        record = shuffle_in_place(
+            self.tmp, seed=42, instance_key="demo", check_mapping=False
+        )
+        self.assertEqual(record["status"], "ok", record.get("error"))
+
+        after_ast = parse_pddl(_read_text(self.problem))
+        after = structure_signature(parse_pddl(_read_text(self.domain)), after_ast)
+        self.assertEqual(before, after)
+
+        facts = _section(after_ast, ":init")[1:]
+        heads = [fact[0] for fact in facts]
+        first_mode = heads.index("transition_mode")
+        # The expander appends every transition_mode fact as one trailing
+        # block; after shuffling at least one other fact must follow the first
+        # transition_mode fact.
+        self.assertIn("next_task", heads[first_mode + 1:])
+        self.assertIn("flag", heads[first_mode + 1:])
+
+    def test_in_place_keeps_domain_bytes_when_not_shuffling_domain(self):
+        with open(self.domain, "rb") as handle:
+            domain_before = handle.read()
+        with open(self.problem, "rb") as handle:
+            problem_before = handle.read()
+        record = shuffle_in_place(
+            self.tmp, seed=42, instance_key="demo", check_mapping=False
+        )
+        self.assertEqual(record["status"], "ok", record.get("error"))
+        with open(self.domain, "rb") as handle:
+            self.assertEqual(domain_before, handle.read())
+        with open(self.problem, "rb") as handle:
+            self.assertNotEqual(problem_before, handle.read())
+
+    def test_in_place_is_idempotent_for_the_same_seed(self):
+        first = shuffle_in_place(
+            self.tmp, seed=42, instance_key="demo", check_mapping=False
+        )
+        self.assertEqual(first["status"], "ok", first.get("error"))
+        once = _read_bytes(self.problem)
+
+        second = shuffle_in_place(
+            self.tmp, seed=42, instance_key="demo", check_mapping=False
+        )
+        self.assertEqual(second["status"], "ok", second.get("error"))
+        self.assertEqual(once, _read_bytes(self.problem))
+
+    def test_in_place_with_a_new_seed_matches_a_fresh_shuffle(self):
+        source = tempfile.mkdtemp(prefix="shuffler_fresh_source_")
+        self.addCleanup(shutil.rmtree, source, True)
+        shutil.copy2(self.domain, os.path.join(source, "domain.pddl"))
+        shutil.copy2(self.problem, os.path.join(source, "problem.pddl"))
+
+        shuffle_in_place(
+            self.tmp, seed=42, instance_key="demo", check_mapping=False
+        )
+        shuffle_in_place(
+            self.tmp, seed=7, instance_key="demo", check_mapping=False
+        )
+
+        fresh = tempfile.mkdtemp(prefix="shuffler_fresh_target_")
+        self.addCleanup(shutil.rmtree, fresh, True)
+        shuffle_instance(
+            source, fresh, seed=7, instance_key="demo", check_mapping=False
+        )
+        self.assertEqual(
+            _read_bytes(self.problem),
+            _read_bytes(os.path.join(fresh, "problem.pddl")),
+        )
+
+
+@unittest.skipUnless(
+    PLANNER_AVAILABLE, "Fast Downward build is not available"
+)
+class PlannerEquivalenceTests(ShufflerTestCase):
+    """Re-solve the task after shuffling and compare the optimal plan length.
+
+    PDDL makes ``:objects`` / ``:init`` order irrelevant, so the optimal plan
+    length must not change.  These tests use the real planner instead of the
+    mocked wrapper used by ``test_downward_utils``.
+    """
+
+    def _optimal_steps(self, directory, tag):
+        result = run_optimal_planner(
+            os.path.join(directory, "domain.pddl"),
+            os.path.join(directory, "problem.pddl"),
+            plan_file=os.path.join(self.tmp, f"sas_plan_{tag}"),
+            planner_dir=DOWNWARD_DIR,
+            timeout=120,
+        )
+        self.assertTrue(
+            result.get("success"),
+            f"{tag}: {result.get('stderr') or result.get('stdout')}",
+        )
+        steps = int(result.get("steps") or 0)
+        self.assertGreater(steps, 0, tag)
+        return steps
+
+    def _expanded_instance(self, source_dir, label):
+        if not os.path.isdir(source_dir):
+            self.skipTest(f"{source_dir} is not available")
+        expander = PDDLExpander(
+            parse_pddl(_read_text(os.path.join(source_dir, "domain.pddl"))),
+            parse_pddl(_read_text(os.path.join(source_dir, "problem.pddl"))),
+            EXPANDER_TARGETS,
+            main_seed=42,
+        )
+        expander.process()
+        instance = os.path.join(self.tmp, "expanded", label)
+        os.makedirs(instance, exist_ok=True)
+        with open(
+            os.path.join(instance, "domain.pddl"), "w", encoding="utf-8"
+        ) as handle:
+            handle.write(unparse_pddl(expander.domain))
+        with open(
+            os.path.join(instance, "problem.pddl"), "w", encoding="utf-8"
+        ) as handle:
+            handle.write(unparse_pddl(expander.problem))
+        return instance
+
+    def test_planner_optimal_length_survives_copy_shuffle(self):
+        source, target, record = self._shuffle("planner_copy")
+        self.assertTrue(record["mapping_stable"])
+        self.assertEqual(
+            self._optimal_steps(source, "copy_before"),
+            self._optimal_steps(target, "copy_after"),
+        )
+
+    def test_planner_optimal_length_survives_post_expansion_shuffle(self):
+        for label, source_dir in (("base", SOURCE), ("suboptimal", SUBOPTIMAL)):
+            with self.subTest(source=label):
+                instance = self._expanded_instance(source_dir, label)
+                self.assertIn(
+                    "transition_mode",
+                    _read_text(os.path.join(instance, "problem.pddl")),
+                )
+                self.assertIn(
+                    "ext_pred_",
+                    _read_text(os.path.join(instance, "domain.pddl")),
+                )
+
+                before = self._optimal_steps(instance, f"{label}_before")
+                record = shuffle_in_place(
+                    instance,
+                    seed=42,
+                    instance_key=label,
+                    check_mapping=False,
+                )
+                self.assertEqual(record["status"], "ok", record.get("error"))
+                after = self._optimal_steps(instance, f"{label}_after")
+                self.assertEqual(before, after, label)
 
 
 class TreeRunnerTests(ShufflerTestCase):

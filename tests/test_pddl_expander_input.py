@@ -1,4 +1,4 @@
-"""Input-validation tests for the expander entry point."""
+"""Input-validation and seed-determinism tests for the expander entry point."""
 
 from __future__ import annotations
 
@@ -11,7 +11,21 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from pddl_expander import _is_define_form, process_task_folder  # noqa: E402
+from pddl_parser import parse_pddl  # noqa: E402
+from step_generator.pddl_expander import (  # noqa: E402
+    PDDLExpander,
+    _is_define_form,
+    process_task_folder,
+)
+from step_generator.shuffler import structure_signature  # noqa: E402
+
+DATA_ROOT = os.path.join(ROOT, "data", "planbench_data")
+SHUFFLED_ROOT = os.path.join(ROOT, "data", "planbench_data_shuffled")
+SEED_REL = os.path.join(
+    "experiment_scenarios_3_phases", "20_actions_in_phase",
+    "linear_without_semantic", "branches_5",
+)
+SEED_TARGETS = {"add_actions": 5, "add_types": 7, "add_predicates": 8}
 
 
 class InputValidationTests(unittest.TestCase):
@@ -57,6 +71,43 @@ class InputValidationTests(unittest.TestCase):
         )
         self.assertFalse(result["success"])
         self.assertIn("domain.pddl", result["error"])
+
+
+class ExpansionSeedTests(unittest.TestCase):
+    """The seeded ablation must not depend on the presentation order of :init."""
+
+    def _expand(self, root):
+        source = os.path.join(root, SEED_REL)
+        with open(
+            os.path.join(source, "domain.pddl"), encoding="utf-8"
+        ) as handle:
+            domain = parse_pddl(handle.read())
+        with open(
+            os.path.join(source, "problem.pddl"), encoding="utf-8"
+        ) as handle:
+            problem = parse_pddl(handle.read())
+        expander = PDDLExpander(domain, problem, SEED_TARGETS, main_seed=42)
+        return expander.process()
+
+    def test_init_order_does_not_change_the_expanded_task(self):
+        if not os.path.isdir(os.path.join(DATA_ROOT, SEED_REL)):
+            self.skipTest("planbench_data is not available")
+        if not os.path.isdir(os.path.join(SHUFFLED_ROOT, SEED_REL)):
+            self.skipTest("planbench_data_shuffled is not available")
+
+        base = self._expand(DATA_ROOT)
+        shuffled = self._expand(SHUFFLED_ROOT)
+        self.assertEqual(
+            structure_signature(*base),
+            structure_signature(*shuffled),
+        )
+
+    def test_same_input_and_seed_is_deterministic(self):
+        if not os.path.isdir(os.path.join(DATA_ROOT, SEED_REL)):
+            self.skipTest("planbench_data is not available")
+        first = self._expand(DATA_ROOT)
+        second = self._expand(DATA_ROOT)
+        self.assertEqual(structure_signature(*first), structure_signature(*second))
 
 
 if __name__ == "__main__":

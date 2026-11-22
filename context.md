@@ -200,6 +200,8 @@ python3 -m unittest discover -s tests -v
 
 Версии данных заданы реестром `DATASET_VARIANTS` (`base`, `shuffled`, `suboptimal`, `suboptimal_config_3_2_3_4`); `DEFAULT_VARIANT_IDS` содержит все четыре id, `VARIANT_BY_ID` даёт доступ по id. `base` пишет в исторический `output/benchmark`, остальные — в `output/benchmark_variants/<variant_id>`.
 
+Каждая запись реестра содержит флаг `shuffle`: `False` только у `base`, у остальных трёх — `True`. После фазы экспансии `benchmark_builder` выполняет фазу 1b — перемешивание presentation-порядка уже расширенного инстанса (см. 5.10). Это важно, потому что экспандер всегда пересобирает AST канонически и дописывает `transition_mode` / `ext_pred_*` в конец `:init`: без пост-экспансионного перемешивания сложные факты стояли бы сплошным блоком.
+
 Функции:
 
 *   `validate_topologies(topologies, source_root)` — проверяет уникальность `topology_id` и наличие `domain.pddl` / `problem.pddl` / `gold_plan.txt` в каждой исходной папке;
@@ -238,7 +240,8 @@ output/benchmark_variants/
 `problem.pddl` до экспансии теряется. `shuffler.py` применяется к **уже
 расширенному** инстансу и переставляет только presentation-порядок:
 
-*   `:objects` — пары `name - type` (по одной на объект);
+*   `:objects` — объекты перемешиваются и группируются по типу в одну строку
+    `obj_a obj_b ... - type` (а не по одному объекту на строку);
 *   `:init` — факты;
 *   `--domain` — дополнительно `:predicates` и блоки `:action`.
 
@@ -250,12 +253,36 @@ output/benchmark_variants/
 топологиях не получают одинаковую перестановку; `--domain` использует
 отдельный RNG-поток и не меняет перемешивание проблемы.
 
+Три точки входа:
+*   `shuffle_instance(source, target, ...)` — копирует инстанс в новое дерево
+    (CLI/tree-runner);
+*   `shuffle_in_place(directory, ...)` — переписывает `domain.pddl`/
+    `problem.pddl` на месте, не трогая `gold_plan.txt` и `expander_result.json`;
+*   `benchmark_builder` вызывает `shuffle_in_place` как **фазу 1b** для версий
+    с `shuffle=True` (`shuffled`, `suboptimal`, `suboptimal_config_3_2_3_4`)
+    после экспансии и до семантики. Поэтому `transition_mode` и `ext_pred_*`
+    перемешиваются вместе со всеми остальными фактами `:init`, а не стоят
+    блоком в конце. Каждый инстанс получает `shuffle.json` с seed,
+    `shuffle_domain` и SHA-256 обоих PDDL-файлов: повторный запуск видит
+    совпадение и помечает шаг `cached`, а пересобранный экспандером инстанс
+    перемешивается заново. Семантическая фаза считается устаревшей, если
+    `shuffle.json` новее её артефактов, поэтому `semantic/` пересобирается.
+
 ```bash
 python3 shuffler.py --input output/benchmark/abstract \
     --output output/benchmark_shuffled/abstract --workers 8 --seed 42
+
+# в составе сборки: включено автоматически для shuffled/shortcut/detour
+python3 benchmark_builder.py --variants suboptimal --workers 4
+python3 benchmark_builder.py --variants suboptimal --shuffle on   # принудительно
+python3 benchmark_builder.py --shuffle off                        # канонический порядок
 ```
 
-Выход: копия дерева + `shuffle_manifest.csv` и `shuffle_summary.json`.
+Выход tree-runner'а: копия дерева + `shuffle_manifest.csv` и
+`shuffle_summary.json`. В `manifest.csv` сборщика появляются поля
+`shuffle_status`, `shuffle_objects`, `shuffle_init_facts`, `shuffle_seconds`,
+`shuffle_error`; провал перемешивания делает задачу `failed` и не пропускает её
+в семантику.
 
 ---
 
@@ -438,6 +465,7 @@ python3 shuffler.py --input output/benchmark/abstract \
 *   **Циклические топологии**: `cycles_b20_battery_low` и `cycles_b20_loc_high` не запускают общий оптимальный A* — для них работает LAMA + проверка по нижней оценке + исходный план как доказанный fallback (см. 6.3). В `expander_result.json` появляются `optimal_proof`, `lower_bound`, `lama_steps`, `source_steps`; старые кэши без `planner_mode` всё равно инвалидируются.
 *   **`producer_consumer`**: `producer_consumer_b5_cycles3` тоже не идёт в общий A* — структурный решатель строит план по main-DAG и доказывает его оптимальность (см. 6.3), поэтому `--planner-timeout 0` для этой топологии больше не приводит к зависанию. В `expander_result.json` к тем же полям добавляются `main_steps` и `worker_steps`.
 *   **Досборка `graph_d3_b4`**: отдельная ячейка после раздела 6 в `main.ipynb` (`RECOVERY_CONFIGS = None` — все 27 конфигураций, список — выборочно). Она копирует `problem.pddl` из `suboptimal`, проверяет SHA-256 совпадение `domain.pddl`/`gold_plan.txt`, запускает `planner_timeout=0` и пишет в `output/benchmark_variants/recovered/suboptimal_config_3_2_3_4/graph_d3_b4/`.
+*   **Пост-экспансионное перемешивание (2026-11-21)**: раньше `planbench_data_suboptimal*` приходили с перемешанными `:objects`/`:init`, но экспандер дописывал `transition_mode` и `ext_pred_*` сплошным блоком в конец `:init` (22 + 8 фактов на примере `bottleneck_low_20_b5/a15_t07_p08`). Теперь для `shuffled`, `suboptimal` и `suboptimal_config_3_2_3_4` включён флаг `shuffle`: фаза 1b перемешивает весь `:objects` и весь `:init` после экспансии. Проверено на копии инстанса: первый `transition_mode` оказался на позиции 6 из 277, после него остались `next_task`/`task_in_phase`/`depends_on`; структурная сигнатура и семантический маппинг не изменились, повторный запуск дал `shuffle_status = cached`.
 
 ---
 

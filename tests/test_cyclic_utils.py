@@ -12,8 +12,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-import pddl_expander  # noqa: E402
-from cyclic_utils import (  # noqa: E402
+import step_generator.pddl_expander as pddl_expander  # noqa: E402
+from step_generator.cyclic_utils import (  # noqa: E402
     battery_lower_bound,
     location_lower_bound,
     lower_bound,
@@ -22,7 +22,7 @@ from cyclic_utils import (  # noqa: E402
     transform_source_plan,
     validate_plan,
 )
-from pddl_expander import PDDLExpander, process_task_folder  # noqa: E402
+from step_generator.pddl_expander import PDDLExpander, process_task_folder  # noqa: E402
 from pddl_parser import parse_pddl  # noqa: E402
 
 

@@ -15,7 +15,7 @@ import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
 from pddl_parser import parse_pddl
-from semantic_mapper import (
+from step_generator.semantic_mapper import (
     MAX_NAME_LEN,
     NAME_RE,
     Mapping,
@@ -240,7 +240,7 @@ def _check_v6_plan(
         return _failed(details)
 
     if verify_planner:
-        from downward_utils import run_fast_downward, FALLBACK_MODE
+        from step_generator.downward_utils import run_fast_downward, FALLBACK_MODE
 
         with tempfile.TemporaryDirectory(prefix="semantic_verify_") as tmp:
             plan_path = os.path.join(tmp, "sas_plan")

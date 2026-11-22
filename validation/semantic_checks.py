@@ -21,7 +21,7 @@ import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from pddl_parser import parse_pddl
-from semantic_mapper import (
+from step_generator.semantic_mapper import (
     Mapping,
     case_qualifier,
     invert_mapping,

@@ -37,9 +37,9 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from downward_utils import run_fast_downward  # noqa: E402
-from pddl_expander import process_task_folder  # noqa: E402
-from semantic_mapper import (  # noqa: E402
+from step_generator.downward_utils import run_fast_downward  # noqa: E402
+from step_generator.pddl_expander import process_task_folder  # noqa: E402
+from step_generator.semantic_mapper import (  # noqa: E402
     invert_mapping,
     load_pack,
     process_instance,

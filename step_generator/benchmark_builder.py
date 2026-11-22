@@ -54,33 +54,32 @@ import time
 import traceback
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from pddl_expander import process_task_folder  # noqa: E402
-from semantic_mapper import (  # noqa: E402
+from step_generator.pddl_expander import process_task_folder  # noqa: E402
+from step_generator.semantic_mapper import (  # noqa: E402
     apply_semantics_and_replan,
     load_pack,
     validate_pack,
 )
-from semantic_validate import checks_passed, count_plan_steps  # noqa: E402
+from step_generator.semantic_validate import checks_passed, count_plan_steps  # noqa: E402
+from step_generator.shuffler import SHUFFLE_MARKER, shuffle_in_place  # noqa: E402
 
 DATA_ROOT = os.path.join(REPO_ROOT, "data", "planbench_data")
 DEFAULT_OUTPUT_ROOT = os.path.join(REPO_ROOT, "output", "benchmark")
 DEFAULT_VARIANTS_ROOT = os.path.join(REPO_ROOT, "output", "benchmark_variants")
 PLANNER_DIR = os.path.join(REPO_ROOT, "downward")
 
-# Dataset versions built from the same 35 x 27 matrix.  ``base`` keeps the
-# historical ``output/benchmark`` location; the other roots are written below
-# ``output/benchmark_variants/<variant_id>``.
-DATASET_VARIANTS: Tuple[Dict[str, str], ...] = (
+DATASET_VARIANTS: Tuple[Dict[str, Any], ...] = (
     {
         "id": "base",
         "label": "base",
         "description": "original PlanBench tasks",
         "source_root": DATA_ROOT,
         "output_root": DEFAULT_OUTPUT_ROOT,
+        "shuffle": False,
     },
     {
         "id": "shuffled",
@@ -88,6 +87,7 @@ DATASET_VARIANTS: Tuple[Dict[str, str], ...] = (
         "description": "permuted :objects and :init presentation order",
         "source_root": os.path.join(REPO_ROOT, "data", "planbench_data_shuffled"),
         "output_root": os.path.join(DEFAULT_VARIANTS_ROOT, "shuffled"),
+        "shuffle": True,
     },
     {
         "id": "suboptimal",
@@ -95,6 +95,7 @@ DATASET_VARIANTS: Tuple[Dict[str, str], ...] = (
         "description": "shortcut edges, alternative routes and dead-end destructors",
         "source_root": os.path.join(REPO_ROOT, "data", "planbench_data_suboptimal"),
         "output_root": os.path.join(DEFAULT_VARIANTS_ROOT, "suboptimal"),
+        "shuffle": True,
     },
     {
         "id": "suboptimal_config_3_2_3_4",
@@ -104,9 +105,10 @@ DATASET_VARIANTS: Tuple[Dict[str, str], ...] = (
             REPO_ROOT, "data", "planbench_data_suboptimal_config_3_2_3_4"
         ),
         "output_root": os.path.join(DEFAULT_VARIANTS_ROOT, "suboptimal_config_3_2_3_4"),
+        "shuffle": True,
     },
 )
-VARIANT_BY_ID: Dict[str, Dict[str, str]] = {
+VARIANT_BY_ID: Dict[str, Dict[str, Any]] = {
     variant["id"]: variant for variant in DATASET_VARIANTS
 }
 DEFAULT_VARIANT_IDS: Tuple[str, ...] = tuple(
@@ -503,6 +505,21 @@ def _atomic_write_json(path: str, payload: Dict[str, Any]) -> None:
     os.replace(tmp_path, path)
 
 
+def _sha256(path: str) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+# Pre-shuffle hashes live next to the instance so a resumed run can tell an
+# already shuffled problem from a freshly expanded one.  The marker is written
+# by ``shuffler.shuffle_in_place`` (seed, key and post-shuffle hashes).
+
+
 # ===========================================================================
 # Readiness and resume checks
 # ===========================================================================
@@ -515,16 +532,23 @@ def _abstract_ready(directory: str) -> bool:
     )
 
 
-def _abstract_matches_planner(directory: str, planner_mode: str) -> bool:
-    """Whether a cached abstract folder was produced by the requested planner.
+def _abstract_matches_planner(
+    directory: str, planner_mode: str, seed: Optional[int] = None
+) -> bool:
+    """Whether a cached abstract folder was produced by the requested run.
 
-    Old caches predate ``planner_mode`` in ``expander_result.json``.  When an
-    optimal run is requested they must be rebuilt; a cached optimal plan stays
-    reusable for a later ``lama-first`` probe.
+    Old caches predate ``planner_mode`` and ``seed`` in
+    ``expander_result.json``.  When an optimal run is requested they must be
+    rebuilt; a cached optimal plan stays reusable for a later ``lama-first``
+    probe.  A missing/mismatched seed is also treated as stale: the expansion
+    contains seeded random choices, so reusing it would silently break
+    reproducibility.
     """
+    payload = _load_json(os.path.join(directory, "expander_result.json")) or {}
+    if seed is not None and str(payload.get("seed")) != str(seed):
+        return False
     if planner_mode not in OPTIMAL_PLANNER_MODES:
         return True
-    payload = _load_json(os.path.join(directory, "expander_result.json")) or {}
     return str(payload.get("planner_mode")) in OPTIMAL_PLANNER_MODES
 
 
@@ -576,7 +600,12 @@ def _semantic_is_fresh(abstract_dir: str, semantic_dir: str) -> bool:
     """A semantic folder is stale when its source abstract folder is newer."""
     abstract_mtime = _latest_mtime(
         os.path.join(abstract_dir, name)
-        for name in ("domain.pddl", "problem.pddl", "gold_plan.txt")
+        for name in (
+            "domain.pddl",
+            "problem.pddl",
+            "gold_plan.txt",
+            SHUFFLE_MARKER,
+        )
     )
     semantic_mtime = _latest_mtime(
         os.path.join(semantic_dir, name)
@@ -633,7 +662,9 @@ def _expand_one(task: Dict[str, Any]) -> Dict[str, Any]:
     if (
         not task["force"]
         and _abstract_ready(abstract_dir)
-        and _abstract_matches_planner(abstract_dir, task["planner_mode"])
+        and _abstract_matches_planner(
+            abstract_dir, task["planner_mode"], task["seed"]
+        )
     ):
         result.update(
             {
@@ -687,6 +718,7 @@ def _expand_one(task: Dict[str, Any]) -> Dict[str, Any]:
             "topology_id": task["topology_id"],
             "config": task["config"],
             "targets": task["targets"],
+            "seed": task["seed"],
             "success": bool(planned.get("success")),
             "steps": _plan_file_steps(
                 os.path.join(abstract_dir, "gold_plan.txt")
@@ -725,6 +757,90 @@ def _expand_one(task: Dict[str, Any]) -> Dict[str, Any]:
         )
 
     result["expander_seconds"] = round(time.time() - started, 3)
+    return result
+
+
+# ===========================================================================
+# Worker: presentation-order shuffle
+# ===========================================================================
+
+def _shuffle_one(task: Dict[str, Any]) -> Dict[str, Any]:
+    """Shuffle ``:objects`` / ``:init`` of one expanded instance in place.
+
+    The expander appends ``transition_mode`` and ``ext_pred_*`` facts at the end
+    of ``:init``.  Presenting the task in a shuffled order therefore has to
+    happen *after* expansion.  The shuffler canonicalises the input before
+    applying the seeded permutation, so the step is idempotent: re-running with
+    the same seed (including ``--force-shuffle``) reproduces exactly the same
+    files, and a changed seed yields the permutation for that seed rather than
+    a composition with the previous one.  ``shuffle.json`` records the seed and
+    hashes so resumed runs can skip an already-correct instance.
+    """
+    abstract_dir = os.path.join(
+        task["abstract_root"], task["topology_id"], task["config"]
+    )
+    result: Dict[str, Any] = {
+        "topology_id": task["topology_id"],
+        "config": task["config"],
+        "shuffle_status": "failed",
+        "shuffle_objects": "",
+        "shuffle_init_facts": "",
+        "shuffle_seconds": 0.0,
+        "shuffle_error": "",
+    }
+    if not _abstract_ready(abstract_dir):
+        result["shuffle_error"] = "abstract artifacts are missing"
+        return result
+
+    domain_path = os.path.join(abstract_dir, "domain.pddl")
+    problem_path = os.path.join(abstract_dir, "problem.pddl")
+    marker_path = os.path.join(abstract_dir, SHUFFLE_MARKER)
+    instance_key = f"{task['topology_id']}/{task['config']}"
+    marker = _load_json(marker_path) or {}
+    marker_domain = marker.get("shuffle_domain")
+    if isinstance(marker_domain, str):
+        marker_domain = marker_domain.strip().lower() in ("true", "1", "yes")
+    if (
+        not task["force"]
+        and marker.get("status") == "ok"
+        and str(marker.get("seed")) == str(task["seed"])
+        and bool(marker_domain) == bool(task["shuffle_domain"])
+        and str(marker.get("instance_key")) == instance_key
+        and marker.get("domain_sha256") == _sha256(domain_path)
+        and marker.get("problem_sha256") == _sha256(problem_path)
+    ):
+        result.update(
+            {
+                "shuffle_status": "cached",
+                "shuffle_objects": marker.get("objects", ""),
+                "shuffle_init_facts": marker.get("init_facts", ""),
+            }
+        )
+        return result
+
+    started = time.time()
+    record = shuffle_in_place(
+        abstract_dir,
+        seed=task["seed"],
+        shuffle_domain=task["shuffle_domain"],
+        check_mapping=task["shuffle_check_mapping"],
+        pack_path=task["pack_path"],
+        instance_key=instance_key,
+    )
+    if record.get("status") != "ok":
+        result["shuffle_error"] = record.get("error") or "shuffle failed"
+        result["shuffle_seconds"] = round(time.time() - started, 3)
+        return result
+
+    # ``shuffler.shuffle_in_place`` writes ``shuffle.json`` itself.
+    result.update(
+        {
+            "shuffle_status": "ok",
+            "shuffle_objects": record.get("objects", ""),
+            "shuffle_init_facts": record.get("init_facts", ""),
+            "shuffle_seconds": round(time.time() - started, 3),
+        }
+    )
     return result
 
 
@@ -831,6 +947,7 @@ MANIFEST_FIELDS = [
     "source",
     "source_steps",
     "config",
+    "seed",
     "add_actions",
     "add_types",
     "add_predicates",
@@ -840,6 +957,11 @@ MANIFEST_FIELDS = [
     "expander_seconds",
     "timeout",
     "fallback_used",
+    "shuffle_status",
+    "shuffle_objects",
+    "shuffle_init_facts",
+    "shuffle_seconds",
+    "shuffle_error",
     "semantic_status",
     "checks_passed",
     "steps_semantic",
@@ -855,11 +977,17 @@ MANIFEST_FIELDS = [
 
 _STATUS_DEFAULTS = {
     "status": "pending",
+    "seed": "",
     "expand_status": "pending",
     "steps_abstract": "",
     "expander_seconds": "",
     "timeout": "",
     "fallback_used": "",
+    "shuffle_status": "",
+    "shuffle_objects": "",
+    "shuffle_init_facts": "",
+    "shuffle_seconds": "",
+    "shuffle_error": "",
     "semantic_status": "pending",
     "checks_passed": "",
     "steps_semantic": "",
@@ -944,6 +1072,8 @@ def _write_manifest(
 def _overall_status(row: Dict[str, Any]) -> str:
     expand_status = row.get("expand_status")
     semantic_status = row.get("semantic_status")
+    if row.get("shuffle_status") == "failed":
+        return "failed"
     if expand_status not in ("ok", "cached"):
         return "failed" if expand_status == "failed" else "pending"
     if semantic_status in ("ok", "cached"):
@@ -1008,6 +1138,16 @@ def _execute_jobs(
                     "expand_error": message,
                 }
             )
+        elif phase == "shuffle":
+            result.update(
+                {
+                    "shuffle_status": "failed",
+                    "shuffle_objects": "",
+                    "shuffle_init_facts": "",
+                    "shuffle_seconds": 0.0,
+                    "shuffle_error": message,
+                }
+            )
         else:
             result.update(
                 {
@@ -1023,13 +1163,12 @@ def _execute_jobs(
     def report(result: Dict[str, Any], index: int) -> None:
         if progress_every <= 0:
             return
-        status = result.get(
-            "expand_status" if phase == "expand" else "semantic_status"
-        )
-        seconds = result.get(
-            "expander_seconds" if phase == "expand" else "semantic_seconds",
-            0.0,
-        )
+        status_field, seconds_field = {
+            "expand": ("expand_status", "expander_seconds"),
+            "shuffle": ("shuffle_status", "shuffle_seconds"),
+        }.get(phase, ("semantic_status", "semantic_seconds"))
+        status = result.get(status_field)
+        seconds = result.get(seconds_field, 0.0)
         failed_job = status == "failed"
         if index % progress_every and index != total and not failed_job:
             return
@@ -1106,6 +1245,10 @@ def build_dataset(
     workers: int = 1,
     force_expand: bool = False,
     force_semantic: bool = False,
+    shuffle: bool = False,
+    shuffle_domain: bool = False,
+    shuffle_check_mapping: bool = True,
+    force_shuffle: bool = False,
     verify_planner: Any = "none",
     planner_dir: str = PLANNER_DIR,
     pack_path: Optional[str] = PACK_PATH,
@@ -1124,6 +1267,11 @@ def build_dataset(
     ``verify_planner`` accepts ``"none"``, ``"sample"``, ``"all"`` or an
     explicit iterable of config slugs.  ``sample`` independently re-solves the
     baseline and the maximal ``a15_t07_p08`` cell for every topology.
+
+    ``shuffle=True`` runs the post-expansion shuffler over every instance:
+    ``:objects`` and ``:init`` (including ``transition_mode`` / ``ext_pred_*``)
+    are presented in a seeded random order.  The planning task is unchanged and
+    the step is idempotent via a ``shuffle.json`` marker in each instance.
     """
     if workers < 1:
         raise ValueError("workers must be >= 1")
@@ -1221,6 +1369,8 @@ def build_dataset(
         for field, value in existing.items():
             if field in MANIFEST_FIELDS and value not in ("", None):
                 row[field] = value
+        # The seed is a property of the current run, not of the cached row.
+        row["seed"] = seed
         rows[key] = row
 
     # A full-matrix run owns the manifest; debug slices keep unrelated rows.
@@ -1259,7 +1409,11 @@ def build_dataset(
                 )
             continue
 
-        if not force_expand and _abstract_ready(abstract_dir):
+        if (
+            not force_expand
+            and _abstract_ready(abstract_dir)
+            and _abstract_matches_planner(abstract_dir, planner_mode, seed)
+        ):
             rows[key].update(
                 {
                     "expand_status": "cached",
@@ -1313,6 +1467,56 @@ def build_dataset(
             _write_manifest(manifest_path, rows)
 
     # ---------------------------------------------------------------
+    # Phase 1b: presentation-order shuffle (opt-in per dataset version)
+    # ---------------------------------------------------------------
+    # The expander emits canonically ordered ASTs, so the order of the source
+    # ``problem.pddl`` never survives expansion.  For the shuffled and
+    # shortcut/detour versions the order is re-randomised here, after
+    # ``transition_mode`` and ``ext_pred_*`` were appended to ``:init``.
+    if not shuffle:
+        for topology, config in pairs:
+            key = (topology["topology_id"], config["config"])
+            rows[key]["shuffle_status"] = ""
+            rows[key]["shuffle_error"] = ""
+            rows[key]["status"] = _overall_status(rows[key])
+        _write_manifest(manifest_path, rows)
+    else:
+        shuffle_tasks: List[Dict[str, Any]] = []
+        for topology, config in pairs:
+            key = (topology["topology_id"], config["config"])
+            row = rows[key]
+            if row.get("expand_status") not in ("ok", "cached"):
+                row["shuffle_status"] = "skipped"
+                row["shuffle_error"] = "abstract stage failed"
+                row["status"] = _overall_status(row)
+                continue
+            shuffle_tasks.append(
+                {
+                    "topology_id": topology["topology_id"],
+                    "config": config["config"],
+                    "abstract_root": abstract_root,
+                    "seed": seed,
+                    "shuffle_domain": shuffle_domain,
+                    "shuffle_check_mapping": shuffle_check_mapping,
+                    "pack_path": pack_path,
+                    "force": force_shuffle,
+                }
+            )
+        _write_manifest(manifest_path, rows)
+        for result in _execute_jobs(
+            _shuffle_one,
+            shuffle_tasks,
+            workers,
+            label="shuffle",
+            progress_every=progress_every,
+            phase="shuffle",
+        ):
+            key = (result["topology_id"], result["config"])
+            rows[key].update(result)
+            rows[key]["status"] = _overall_status(rows[key])
+            _write_manifest(manifest_path, rows)
+
+    # ---------------------------------------------------------------
     # Phase 2: semantic grounding and V1-V6 validation
     # ---------------------------------------------------------------
     semantic_tasks: List[Dict[str, Any]] = []
@@ -1324,6 +1528,10 @@ def build_dataset(
         if row.get("expand_status") not in ("ok", "cached"):
             row["semantic_status"] = "skipped"
             row["semantic_error"] = "abstract stage failed"
+            continue
+        if row.get("shuffle_status") == "failed":
+            row["semantic_status"] = "skipped"
+            row["semantic_error"] = "shuffle stage failed"
             continue
         if skip_semantic:
             row["semantic_status"] = "skipped"
@@ -1392,6 +1600,9 @@ def build_dataset(
         source_root=source_root,
         skip_expand=skip_expand,
         skip_semantic=skip_semantic,
+        shuffle=shuffle,
+        shuffle_domain=shuffle_domain,
+        seed=seed,
         planner_mode=planner_mode,
         planner_timeout=planner_timeout,
         scope="full" if is_full_matrix else "slice",
@@ -1411,6 +1622,10 @@ def build_variants(
     workers: int = 1,
     force_expand: bool = False,
     force_semantic: bool = False,
+    shuffle: Optional[bool] = None,
+    shuffle_domain: bool = False,
+    shuffle_check_mapping: bool = True,
+    force_shuffle: bool = False,
     verify_planner: Any = "none",
     planner_dir: str = PLANNER_DIR,
     pack_path: Optional[str] = PACK_PATH,
@@ -1430,6 +1645,10 @@ def build_variants(
     ``output/benchmark_variants/<variant_id>``.  Empty source files are
     excluded per variant and recorded in the combined summary instead of
     failing the whole matrix.
+
+    ``shuffle`` overrides the per-variant registry (``None`` keeps ``shuffle``
+    enabled for the shuffled/shortcut/detour versions and disabled for
+    ``base``).
     """
     variant_ids = resolve_variant_ids(variants)
     if not variant_ids:
@@ -1474,6 +1693,9 @@ def build_variants(
                     f"[variant] {variant_id}: excluding "
                     f"{item['topology_id']} ({item['reason']})"
                 )
+        variant_shuffle = (
+            bool(variant.get("shuffle", False)) if shuffle is None else bool(shuffle)
+        )
         summary = build_dataset(
             source_root=source_root,
             output_root=target_root,
@@ -1482,6 +1704,10 @@ def build_variants(
             workers=workers,
             force_expand=force_expand,
             force_semantic=force_semantic,
+            shuffle=variant_shuffle,
+            shuffle_domain=shuffle_domain,
+            shuffle_check_mapping=shuffle_check_mapping,
+            force_shuffle=force_shuffle,
             verify_planner=verify_planner,
             planner_dir=planner_dir,
             pack_path=pack_path,
@@ -1504,6 +1730,9 @@ def build_variants(
             "manifest_path": summary["manifest_path"],
             "summary_path": summary["summary_path"],
             "scope": summary["scope"],
+            "shuffle": variant_shuffle,
+            "shuffle_domain": shuffle_domain,
+            "seed": seed,
             "planner_mode": planner_mode,
             "planner_timeout": planner_timeout,
             "topology_count": summary["topology_count"],
@@ -1535,6 +1764,7 @@ def build_variants(
         "summary_path": os.path.join(resolved_variants_root, "summary.json"),
         "pack_id": pack.get("pack_id"),
         "pack_version": pack.get("version"),
+        "seed": seed,
         "planner_mode": planner_mode,
         "planner_timeout": planner_timeout,
         "verify_planner": (
@@ -1585,6 +1815,9 @@ def _summarise(
     source_root: str,
     skip_expand: bool,
     skip_semantic: bool,
+    shuffle: bool,
+    shuffle_domain: bool,
+    seed: int,
     planner_mode: str,
     planner_timeout: int,
     scope: str,
@@ -1598,11 +1831,12 @@ def _summarise(
     semantic_plan_lengths: Dict[str, Set[int]] = {}
     for row in selected_rows:
         if row.get("status") not in ("ok", "expanded"):
-            stage = (
-                "expand"
-                if row.get("expand_status") not in ("ok", "cached")
-                else "semantic"
-            )
+            if row.get("expand_status") not in ("ok", "cached"):
+                stage = "expand"
+            elif row.get("shuffle_status") == "failed":
+                stage = "shuffle"
+            else:
+                stage = "semantic"
             failures.append(
                 {
                     "topology_id": str(row.get("topology_id", "")),
@@ -1610,6 +1844,7 @@ def _summarise(
                     "stage": stage,
                     "error": str(
                         row.get("expand_error")
+                        or row.get("shuffle_error")
                         or row.get("semantic_error")
                         or row.get("status")
                     ),
@@ -1674,6 +1909,9 @@ def _summarise(
         ),
         "skip_expand": skip_expand,
         "skip_semantic": skip_semantic,
+        "shuffle": shuffle,
+        "shuffle_domain": shuffle_domain,
+        "seed": seed,
         "topology_count": len(selected_topologies),
         "config_count": len(selected_configs),
         "expected_tasks": len(selected_topologies) * len(selected_configs),
@@ -1757,6 +1995,30 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--force-expand", action="store_true")
     parser.add_argument("--force-semantic", action="store_true")
     parser.add_argument("--force", action="store_true")
+    parser.add_argument(
+        "--shuffle",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help=(
+            "presentation-order shuffle: auto enables it for the "
+            "shuffled/shortcut/detour versions, off keeps every variant canonical"
+        ),
+    )
+    parser.add_argument(
+        "--shuffle-domain",
+        action="store_true",
+        help="also shuffle :predicates and :action blocks in the domain",
+    )
+    parser.add_argument(
+        "--no-shuffle-check-mapping",
+        action="store_true",
+        help="skip the semantic-mapping invariance check during shuffling",
+    )
+    parser.add_argument(
+        "--force-shuffle",
+        action="store_true",
+        help="ignore shuffle.json markers and reshuffle every instance",
+    )
     parser.add_argument("--skip-expand", action="store_true")
     parser.add_argument("--skip-semantic", action="store_true")
     parser.add_argument("--progress-every", type=int, default=10)
@@ -1767,6 +2029,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
     force_expand = args.force_expand or args.force
     force_semantic = args.force_semantic or args.force
+    shuffle_override = {"auto": None, "on": True, "off": False}[args.shuffle]
     try:
         if args.source_root is not None:
             summary = build_dataset(
@@ -1775,6 +2038,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 workers=args.workers,
                 force_expand=force_expand,
                 force_semantic=force_semantic,
+                shuffle=bool(shuffle_override),
+                shuffle_domain=args.shuffle_domain,
+                shuffle_check_mapping=not args.no_shuffle_check_mapping,
+                force_shuffle=args.force_shuffle or args.force,
                 verify_planner=args.verify_planner,
                 planner_dir=args.planner_dir,
                 pack_path=args.pack,
@@ -1795,6 +2062,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 workers=args.workers,
                 force_expand=force_expand,
                 force_semantic=force_semantic,
+                shuffle=shuffle_override,
+                shuffle_domain=args.shuffle_domain,
+                shuffle_check_mapping=not args.no_shuffle_check_mapping,
+                force_shuffle=args.force_shuffle or args.force,
                 verify_planner=args.verify_planner,
                 planner_dir=args.planner_dir,
                 pack_path=args.pack,

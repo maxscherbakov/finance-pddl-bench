@@ -10,7 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from semantic_mapper import DEFAULT_PACK_PATH, Mapping, load_pack  # noqa: E402
+from step_generator.semantic_mapper import DEFAULT_PACK_PATH, Mapping, load_pack  # noqa: E402
 from validation.semantic_checks import check_chain_order  # noqa: E402
 
 
