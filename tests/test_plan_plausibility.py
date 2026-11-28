@@ -14,7 +14,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from step_generator.semantic_mapper import DEFAULT_PACK_PATH, load_pack  # noqa: E402
-from validation.plan_plausibility import (  # noqa: E402
+from step_generator.validation.plan_plausibility import (  # noqa: E402
     _plan_edges,
     check_instance,
     find_abstract_plan,

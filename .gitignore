@@ -13,3 +13,5 @@ output.sas
 .env
 test_models.ipynb
 .env
+solution.md
+test_models_no_git.ipynb

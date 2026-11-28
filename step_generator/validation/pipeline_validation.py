@@ -48,7 +48,7 @@ from step_generator.semantic_mapper import (  # noqa: E402
 )
 from pddl_parser import parse_pddl  # noqa: E402
 
-from validation.semantic_checks import (  # noqa: E402
+from step_generator.validation.semantic_checks import (  # noqa: E402
     parse_plan as parse_plan_steps,
     run_semantic_checks,
 )
@@ -376,7 +376,7 @@ def evaluate_pair(
 
     try:
         mapping_path = os.path.join(semantic_dir, "mapping.json")
-        from semantic_checks import load_mapping
+        from step_generator.validation.semantic_checks import load_mapping
 
         mapping = load_mapping(mapping_path)
         renamed, _ = rename_plan(abstract_plan_text, mapping)

@@ -39,7 +39,7 @@
 
 Слаг конфигурации — `a<actions>_t<types>_p<preds>` (например, `a15_t07_p08` — максимальная ячейка, `a00_t00_p00` — абляционный baseline). Итого: 35 × 27 = **945 уникальных задач** (1 абстрактная + 1 семантическая версия на задачу).
 
-Матрица собирается для четырёх версий исходного сета: `base` — 945 задач, `shuffled` — 945, `suboptimal` — 945, `suboptimal_config_3_2_3_4` — 918 (топология `graph_d3_b4` исключена из-за пустого `problem.pddl`). Всего **3 753 задачи**. Исключённую топологию можно дособрать отдельной ячейкой ноутбука: `problem.pddl` берётся из версии `suboptimal`, где `domain.pddl` и `gold_plan.txt` побайтово совпадают, а планировщик запускается с `planner_timeout=0` (без таймаута). Результат пишется в `output/benchmark_variants/recovered/...` и не меняет основную матрицу.
+Матрица собирается для четырёх версий исходного сета: `base` — 945 задач, `shuffled` — 945, `suboptimal` — 945, `suboptimal_config_3_2_3_4` — 945. Всего **3 780 задач**. В актуальном реестре все 35 исходников валидны во всех четырёх версиях, поэтому исключений и досборки нет. Прежние значения `918` / `3 753` относились к старому составу, где отдельной топологией был битый `graph_d3_b4`; сейчас этот слот занят графом с зависимостями `graph_d3_b4_cross_sync_high` (в прежних обсуждениях — `graph_d4_b3`), а plain `graph_d3_b4` в 35 не входит.
 
 ---
 
@@ -196,7 +196,7 @@ python3 -m unittest discover -s tests -v
 Две части датасета описаны в коде как данные, а не как циклы по всему `data/`:
 
 *   **`EXPANSION_GRID`** — 27 конфигураций, слаг `config_slug(add_actions, add_types, add_predicates)`;
-*   **`TOPOLOGIES`** — 35 записей `{topology_id, rel_path, family, group, description, ...params}`. Состав: 24 сценария (`linear`, `bottleneck_low/high`, `chain_low/high`, `mesh_high` × 20/60 действий × 5/20 веток), 4 graph/tree (`depth 3/5` × `node_branches 2/4`), 4 graph+sync (`cross_sync`/`long_range` low/high на depth 5), `producer_consumer_b5_cycles3` и 2 cycles-кейса (`battery_low` 299 шагов, `loc_high` 202 шага).
+*   **`TOPOLOGIES`** — ровно 35 записей `{topology_id, rel_path, family, group, description, ...params}`. Состав: 24 сценария (`linear`, `bottleneck_low/high`, `chain_low/high`, `mesh_high` × 20/60 действий × 5/20 веток), 3 graph/tree (`depth 3/b2`, `depth 5/b2`, `depth 5/b4`), 5 graph+sync (4 варианта `cross_sync`/`long_range` low/high на depth 5 + `graph_d3_b4_cross_sync_high` — граф с зависимостями, занимающий слот прежнего `graph_d4_b3`), `producer_consumer_b5_cycles3` и 2 cycles-кейса (`battery_low` 299 шагов, `loc_high` 202 шага). По семействам: linear 4, bottleneck 8, chain 8, mesh 4, graph 3, graph_sync 5, producer_consumer 1, cycles 2.
 
 Версии данных заданы реестром `DATASET_VARIANTS` (`base`, `shuffled`, `suboptimal`, `suboptimal_config_3_2_3_4`); `DEFAULT_VARIANT_IDS` содержит все четыре id, `VARIANT_BY_ID` даёт доступ по id. `base` пишет в исторический `output/benchmark`, остальные — в `output/benchmark_variants/<variant_id>`.
 
@@ -205,7 +205,7 @@ python3 -m unittest discover -s tests -v
 Функции:
 
 *   `validate_topologies(topologies, source_root)` — проверяет уникальность `topology_id` и наличие `domain.pddl` / `problem.pddl` / `gold_plan.txt` в каждой исходной папке;
-*   `split_valid_topologies(...)` — отделяет топологии, у которых обязательный файл существует, но пуст (битый `graph_d3_b4` в `suboptimal_config_3_2_3_4`), и возвращает их список для общего summary вместо падения всей матрицы;
+*   `split_valid_topologies(...)` — отделяет топологии, у которых обязательный файл существует, но пуст, и возвращает их список для общего summary вместо падения всей матрицы. В текущем реестре таких топологий нет; исторический пример — plain `graph_d3_b4` в `suboptimal_config_3_2_3_4`, который больше не входит в 35;
 *   `build_dataset(...)` — публичная точка входа для одной версии: валидирует топологии и пак, строит пары «топология × конфигурация», затем выполняет фазу 1 (`process_task_folder` → `abstract/`) и фазу 2 (`apply_semantics_and_replan` → `semantic/`); параметр `scope` позволяет пометить срез как `full`, если топологии были отфильтрованы заранее;
 *   `build_variants(...)` — прогоняет выбранные версии подряд тем же `build_dataset` и пишет общий `output/benchmark_variants/summary.json`: `status_counts`, `selected_tasks`, `failures` с полем `variant`, `excluded_topologies`, несовпадения длин планов;
 *   `resolve_variant_ids(...)` / `variant_output_root(...)` — нормализация `all` / `base,shuffled` и вычисление каталога версии;
@@ -272,7 +272,7 @@ output/benchmark_variants/
 python3 shuffler.py --input output/benchmark/abstract \
     --output output/benchmark_shuffled/abstract --workers 8 --seed 42
 
-# в составе сборки: включено автоматически для shuffled/shortcut/detour
+# в составе сборки: включено автоматически для shuffled/suboptimal/suboptimal_config_3_2_3_4
 python3 benchmark_builder.py --variants suboptimal --workers 4
 python3 benchmark_builder.py --variants suboptimal --shuffle on   # принудительно
 python3 benchmark_builder.py --shuffle off                        # канонический порядок
@@ -408,7 +408,7 @@ python3 benchmark_builder.py --shuffle off                        # канони
 *   **Статусы**: `status = ok` у всех 945 задач, `expand_status = ok` и `semantic_status = ok` — без cached-строк, `failures = []`.
 *   **Проверки**: `checks_passed = 6/6` во всех 945 папках; обязательные файлы (`domain.pddl`, `problem.pddl`, `gold_plan.txt` в abstract; + `mapping.json`, `report.json` в semantic) присутствуют и непусты — 0 пропусков.
 *   **Длины планов**: `steps_abstract = steps_semantic` для каждой задачи, диапазон 6–340 шагов (совпадает с исходными `gold_plan.txt`); `inconsistent_plan_lengths` и `inconsistent_semantic_plan_lengths` пусты.
-*   **Распределение по семействам**: linear 108, bottleneck 216, chain 216, mesh 108, graph 108, graph_sync 108, producer_consumer 27, cycles 54.
+*   **Распределение по семействам** (исторический прогон; после замены `graph_d3_b4` → `graph_d3_b4_cross_sync_high` актуальные числа — linear 108, bottleneck 216, chain 216, mesh 108, graph 81, graph_sync 135, producer_consumer 27, cycles 54; сумма по-прежнему 945).
 *   **Независимая перерешка (`--verify-planner sample`)**: 70 задач (2 конфигурации × 35 топологий), `planner_success = True`, длина плана планировщика совпадает с `steps_semantic`; таймаутов и fallback-запусков в финальном прогоне нет.
 *   **Тесты**: `python3 -m unittest discover -s tests -v` — 17 тестов OK (1 skip без `output/abstract/combo_max`).
 
@@ -449,10 +449,10 @@ python3 benchmark_builder.py --shuffle off                        # канони
 | `base` | `data/planbench_data` | `output/benchmark` | 945 |
 | `shuffled` | `data/planbench_data_shuffled` | `output/benchmark_variants/shuffled` | 945 |
 | `suboptimal` | `data/planbench_data_suboptimal` | `output/benchmark_variants/suboptimal` | 945 |
-| `suboptimal_config_3_2_3_4` | `data/planbench_data_suboptimal_config_3_2_3_4` | `output/benchmark_variants/suboptimal_config_3_2_3_4` | 918 |
+| `suboptimal_config_3_2_3_4` | `data/planbench_data_suboptimal_config_3_2_3_4` | `output/benchmark_variants/suboptimal_config_3_2_3_4` | 945 |
 
 *   **Smoke-тест `build_variants`**: четыре версии × топология `graph_d3_b2` (полные 27 конфигураций) — 108/108 `ok`, длины планов совпадают, P2/P3 = 0; каждый вариант получил свой `manifest.csv` / `summary.json`, общий `summary.json` записан, `failures = []`. Отдельный `limit=1`-прогон дал те же 4/4 `ok`.
-*   **Пустой исходник**: `graph_d3_b4` в detours-версии исключается до запуска (`empty problem.pddl`) и попадает в `excluded_topologies` общего summary; остальные 34 топологии собираются, `scope = full`, `expected_tasks = 918`.
+*   **Пустой исходник**: в актуальном реестре все 35 топологий валидны во всех версиях, `excluded_topologies` пуст, `expected_tasks = 945`. Историческое исключение plain `graph_d3_b4` (918 задач) больше не применимо: эта топология не входит в 35.
 *   **Полная проверка вариантов (секция 7.3)**: 461/462 задачи `ok`, 69 336 рёбер планов, 0 нарушений порядка стадий/шагов, 0 `unknown_*`, 0 цифр в именах, `fallbacks = 0`.
 *   **Ноутбук**: раздел 6 собирает все версии через `build_variants`, затем независимо проверяет матрицу, файлы и P2/P3 по каждому `manifest.csv`; пример задачи печатается для каждой версии.
 *   **CLI**: `python3 benchmark_builder.py --workers 4` (все версии), `--variants base,shuffled`, `--variants-root output/my_variants`; `--source-root` оставлен для одиночного legacy-прогона.
@@ -464,7 +464,7 @@ python3 benchmark_builder.py --shuffle off                        # канони
     `--force` перегенерирует и abstract, и semantic. Старые abstract-кэши без `planner_mode` инвалидируются автоматически.
 *   **Циклические топологии**: `cycles_b20_battery_low` и `cycles_b20_loc_high` не запускают общий оптимальный A* — для них работает LAMA + проверка по нижней оценке + исходный план как доказанный fallback (см. 6.3). В `expander_result.json` появляются `optimal_proof`, `lower_bound`, `lama_steps`, `source_steps`; старые кэши без `planner_mode` всё равно инвалидируются.
 *   **`producer_consumer`**: `producer_consumer_b5_cycles3` тоже не идёт в общий A* — структурный решатель строит план по main-DAG и доказывает его оптимальность (см. 6.3), поэтому `--planner-timeout 0` для этой топологии больше не приводит к зависанию. В `expander_result.json` к тем же полям добавляются `main_steps` и `worker_steps`.
-*   **Досборка `graph_d3_b4`**: отдельная ячейка после раздела 6 в `main.ipynb` (`RECOVERY_CONFIGS = None` — все 27 конфигураций, список — выборочно). Она копирует `problem.pddl` из `suboptimal`, проверяет SHA-256 совпадение `domain.pddl`/`gold_plan.txt`, запускает `planner_timeout=0` и пишет в `output/benchmark_variants/recovered/suboptimal_config_3_2_3_4/graph_d3_b4/`.
+*   **Досборка `graph_d3_b4`**: историческая ячейка `main.ipynb` (копирование `problem.pddl` из `suboptimal`, проверка SHA-256, `planner_timeout=0`, запись в `output/benchmark_variants/recovered/...`). После замены топологии она не нужна: `graph_d3_b4_cross_sync_high` имеет валидные исходники во всех версиях.
 *   **Пост-экспансионное перемешивание (2026-11-21)**: раньше `planbench_data_suboptimal*` приходили с перемешанными `:objects`/`:init`, но экспандер дописывал `transition_mode` и `ext_pred_*` сплошным блоком в конец `:init` (22 + 8 фактов на примере `bottleneck_low_20_b5/a15_t07_p08`). Теперь для `shuffled`, `suboptimal` и `suboptimal_config_3_2_3_4` включён флаг `shuffle`: фаза 1b перемешивает весь `:objects` и весь `:init` после экспансии. Проверено на копии инстанса: первый `transition_mode` оказался на позиции 6 из 277, после него остались `next_task`/`task_in_phase`/`depends_on`; структурная сигнатура и семантический маппинг не изменились, повторный запуск дал `shuffle_status = cached`.
 
 ---
@@ -547,7 +547,7 @@ python3 semantic_mapper.py \
     python3 benchmark_builder.py --workers 2 --only graph_d5_b4 --limit 27 \
         --planner-mode optimal --force                               # точечный срез
     ```
-    Исключённая топология `graph_d3_b4` дособирается отдельной ячейкой ноутбука (см. 7.4).
+    После замены `graph_d3_b4` → `graph_d3_b4_cross_sync_high` все 35 топологий валидны во всех версиях; досборка `recovered/` больше не требуется. Ожидаемая матрица — 4 × 945 = 3 780 задач.
 *   Следующий этап — прогон LLM-моделей по 945 задачам: вход `semantic/<topology_id>/<config>/{domain.pddl,problem.pddl}` (банковская терминология), эталон — `gold_plan.txt`; сравнивать длину/валидность плана. Отчёт по датасету — `output/benchmark/summary.json` + `manifest.csv`.
 *   При добавлении новых архитектур проверять, что в них есть действие с единственным `next_task`; иначе `expand_actions` корректно пропустит расширение с предупреждением.
 *   Для новых тяжёлых топологий использовать `planner_timeout` (`0` — без лимита). В режиме `planner_mode='optimal'` greedy-fallback отключён: если оптимальный поиск не завершился, задача честно помечается ошибкой, а не получает неоптимальный план. Для доменов с аксиомами использовать `astar(cea())`, а не `seq-opt-lmcut`.

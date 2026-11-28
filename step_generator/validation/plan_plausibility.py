@@ -49,7 +49,7 @@ if REPO_ROOT not in sys.path:
 
 from step_generator.semantic_mapper import DEFAULT_PACK_PATH, load_pack  # noqa: E402
 from step_generator.semantic_validate import count_plan_steps  # noqa: E402
-from validation.semantic_checks import parse_plan, read  # noqa: E402
+from step_generator.validation.semantic_checks import parse_plan, read  # noqa: E402
 
 DEFAULT_ROOT = os.path.join(REPO_ROOT, "output", "benchmark")
 DEFAULT_OUTPUT = os.path.join(REPO_ROOT, "output", "plausibility")
