@@ -1,21 +1,14 @@
 """OpenRouter/OpenAI helpers used by the LLM evaluation notebook.
 
-The notebook owns the client instance and run settings; these helpers only
-build the request, retry it and normalise the usage payload.
+The notebook owns the client instance and run settings; these helpers build
+one request and normalise the usage payload.  Retries deliberately live
+outside this module: the runner records a failed API call and retries it on
+the next ``resume=True`` run instead of hammering the provider.
 """
 
 from __future__ import annotations
 
-import random
-import time
 from typing import Any
-
-from openai import (
-    APIConnectionError,
-    APITimeoutError,
-    InternalServerError,
-    RateLimitError,
-)
 
 __all__ = [
     "NON_REASONING_TAGS",
@@ -23,7 +16,7 @@ __all__ = [
     "to_float",
     "usage_to_dict",
     "get_llm_response",
-    "call_with_retries",
+    "get_llm_response_async",
 ]
 
 NON_REASONING_TAGS = (
@@ -92,10 +85,13 @@ def usage_to_dict(usage: Any) -> dict[str, Any]:
 
 
 
-def get_llm_response(prompt: str, model_name: str, client: Any, model_params: dict[str, dict[str, Any]], max_tokens: int | None):
-    if client is None:
-        raise RuntimeError("OpenRouter client is not configured (placeholder API key)")
-
+def _request_kwargs(
+    prompt: str,
+    model_name: str,
+    model_params: dict[str, dict[str, Any]],
+    max_tokens: int | None,
+    timeout: float | None,
+) -> dict[str, Any]:
     cfg = model_params.get(model_name, {})
 
     extra_body: dict[str, Any] = {
@@ -116,39 +112,40 @@ def get_llm_response(prompt: str, model_name: str, client: Any, model_params: di
         kwargs["top_p"] = cfg["top_p"]
     if max_tokens is not None:
         kwargs["max_tokens"] = max_tokens
+    if timeout is not None:
+        kwargs["timeout"] = timeout
 
-    return client.chat.completions.create(**kwargs)
+    return kwargs
 
 
-def call_with_retries(
+def get_llm_response(
     prompt: str,
     model_name: str,
     client: Any,
-    *,
-    max_retries: int = 3,
     model_params: dict[str, dict[str, Any]],
-    max_tokens: int | None = None
+    max_tokens: int | None,
+    *,
+    timeout: float | None = None,
 ):
-    last_error: Exception | None = None
-    for attempt in range(1, max_retries + 1):
-        started = time.perf_counter()
-        try:
-            response = get_llm_response(
-                prompt,
-                model_name,
-                client,
-                model_params,
-                max_tokens,
-            )
-            return response, time.perf_counter() - started
-        except Exception as exc:  # noqa: BLE001 - the notebook records any API error
-            last_error = exc
-            if attempt >= max_retries:
-                break
-            wait = 2 ** attempt
-            print(f"  ! {model_name}: attempt {attempt}/{max_retries} failed: {exc}")
-            print(f"    retry in {wait}s")
-            time.sleep(wait)
-    assert last_error is not None
-    raise last_error
+    if client is None:
+        raise RuntimeError("OpenRouter client is not configured (placeholder API key)")
+    return client.chat.completions.create(
+        **_request_kwargs(prompt, model_name, model_params, max_tokens, timeout)
+    )
+
+
+async def get_llm_response_async(
+    prompt: str,
+    model_name: str,
+    client: Any,
+    model_params: dict[str, dict[str, Any]],
+    max_tokens: int | None,
+    *,
+    timeout: float | None = None,
+):
+    if client is None:
+        raise RuntimeError("OpenRouter client is not configured (placeholder API key)")
+    return await client.chat.completions.create(
+        **_request_kwargs(prompt, model_name, model_params, max_tokens, timeout)
+    )
 
