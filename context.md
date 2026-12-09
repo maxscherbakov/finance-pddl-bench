@@ -1,7 +1,7 @@
 # КОНТЕКСТ ПРОЕКТА ДЛЯ НОВОЙ СЕССИИ
 
 ## 1. Цель проекта
-Мы разрабатываем бенчмарк (набор данных из 945 PDDL-задач) для оценки способностей LLM-агентов к логическому планированию (reasoning) в **финансовой/банковской бизнес-среде**. 
+Мы разрабатываем бенчмарк (945 PDDL-задач на каждую из четырёх версий сета, 3 780 суммарно) для оценки способностей LLM-агентов к логическому планированию (reasoning) в **финансовой/банковской бизнес-среде**.
 Главная проблема существующих бенчмарков: при попытке усложнить задачу они либо переполняют контекст LLM мусором, либо провоцируют «деградацию домена» (LLM читерит, удаляя сложные условия). 
 
 Наш подход: мы берем минималистичные графы различных топологий (Linear, Bottleneck, Chain, Mesh и т.д.) и **процедурно раздуваем их структурную сложность**, строго сохраняя при этом изначальную длину эталонного плана.
@@ -15,9 +15,12 @@
 *   **`semantic_mapper.py`** — семантическое заземление абстрактных имён в банковскую терминологию. Вся лексика и правила именования читаются из пака.
 *   **`semantic_validate.py`** — независимая валидация семантического слоя (проверки V1–V6) и артефакты `mapping.json` / `report.json`.
 *   **`packs/finance_banking_v1.json`** — пак конфигурации: словари, шаблоны имён, lint-правила и regex-паттерны исходных имён.
-*   **`benchmark_builder.py`** — сборка финального датасета: реестр 35 отфильтрованных топологий, сетка экспандера 3×3×3, двухфазный resumable-прогон (`abstract` → `semantic`) и `manifest.csv` / `summary.json`.
-*   **`validation/`** — независимый харнесс сквозной проверки (P0–P5, `semantic_checks.py`) и `README.md`.
-*   **`tests/`** — unit/integration-тесты: 7 модулей, 64 теста (1 skip без готовых артефактов), включая `test_benchmark_builder.py` (15), `test_downward_utils.py` (5, оптимальный планировщик с моками) и `test_semantic_mapper.py` (14).
+*   **`benchmark_builder.py`** — сборка финального датасета: реестр 35 отфильтрованных топологий, сетка экспандера 3×3×3, двухфазный resumable-прогон (`abstract` → `semantic`), фаза 1b перемешивания и `manifest.csv` / `summary.json`.
+*   **`shuffler.py`** — пост-экспансионное перемешивание `:objects`/`:init` (и опционально домена), идемпотентное по `shuffle.json`.
+*   **`cyclic_utils.py`** — комбинаторная нижняя оценка и ADL-симулятор для `cycles_*`; **`producer_consumer_utils.py`** — структурный решатель producer-consumer по main-DAG.
+*   **`validation/`** — независимый харнесс сквозной проверки (P0–P5, `semantic_checks.py`, `plan_plausibility.py`) и `README.md`.
+*   **`step_evalutor/`** — оценка LLM-планов: ADL-симулятор, strict/forced-метрики, промпты, асинхронный runner и `utils/` (задачи, OpenRouter-клиент, rate limiter, отчёты, стоимость).
+*   **`tests/`** — unit/integration-тесты: 11 модулей, **129 тестов** (1 skip без готовых артефактов), включая `test_benchmark_builder.py` (24), `test_shuffler.py` (22), `test_metric_evaluator.py` (18), `test_semantic_mapper.py` (14) и `test_runner_async.py` (6).
 
 Для верификации планов интегрирован `run_fast_downward`; gold-планы датасета по умолчанию строит оптимальный `seq-opt-lmcut` (для ADL-доменов с аксиомами — допустимый `astar(cea())`). `LAMA-first` оставлен для быстрых проверок и legacy-воспроизведения.
 
@@ -177,13 +180,18 @@ python3 -m unittest discover -s tests -v
 ```
 
 *   `tests/test_semantic_mapper.py` — 14 тестов: typed-list roundtrip, профиль по всем семействам, fallback неизвестных символов, отсутствие утечек на `combo_max`, инъективность, структурная эквивалентность, сохранение длины плана, детерминизм, схема пака, batch-runner + resume, не-фатальность расхождения длины при неоптимальном планировщике, отсутствие структурных индексов в шаблонах/именах, покрытие 1024 бизнес-профилей.
-*   `tests/test_benchmark_builder.py` — 7 тестов: сетка 3×3×3 = 27 уникальных слагов, 35 уникальных топологий, наличие всех исходных папок, распределение по семействам, семантика `--only` (точное совпадение / `*`), политика `--verify-planner` (`none` / `sample` / `all` / список).
-*   `tests/test_shuffler.py` — 12 тестов: сохранение структуры, перестановка `:objects`/`:init`, копирование плана, неизменность длины и маппинга, детерминизм по seed, влияние `--domain`, кэш, tree-runner и `--only`.
+*   `tests/test_benchmark_builder.py` — 24 теста: сетка 3×3×3 = 27 уникальных слагов, 35 уникальных топологий, наличие всех исходных папок, распределение по семействам, семантика `--only` (точное совпадение / `*`), политика `--verify-planner` (`none` / `sample` / `all` / список), resume/force-политика и инвалидация кэшей.
+*   `tests/test_shuffler.py` — 22 теста: сохранение структуры, перестановка `:objects`/`:init`, копирование плана, неизменность длины и маппинга, детерминизм по seed, влияние `--domain`, кэш, tree-runner, `--only`, идемпотентность и `shuffle.json`.
 *   `tests/test_plan_plausibility.py` — 11 тестов: разбор всех семейств имён, монотонность стадий/шагов по рёбрам, cross-chain, `unknown_*` и проверка длины плана.
 *   `tests/test_semantic_checks.py` — 4 теста P2.3: последовательные шаги, легальный шорткат `2 → 4`, обратный ход и сброс в `step 0`.
-*   `tests/test_pddl_expander_input.py` — 3 теста защиты от пустых/битых `domain.pddl`/`problem.pddl`.
+*   `tests/test_pddl_expander_input.py` — 5 тестов защиты от пустых/битых `domain.pddl`/`problem.pddl` и не-`define` входа.
+*   `tests/test_cyclic_utils.py` — 6 тестов комбинаторной нижней оценки и симулятора циклических топологий.
+*   `tests/test_producer_consumer_utils.py` — 14 тестов структурного решателя producer-consumer (main-DAG, worker-ветки, нижняя оценка, ADL-сброс).
+*   `tests/test_downward_utils.py` — 5 тестов обёртки Fast Downward: нормализация timeout, приоритетный оптимальный запуск, axiom-fallback на допустимый `astar(cea())`, отсутствие greedy-повтора после timeout.
+*   `tests/test_metric_evaluator.py` — 18 тестов оценщика LLM-планов: парсинг «грязного» ответа, ADL-симулятор, идеальный gold-план, forced-политика (`mode_variant_mismatch`, `static_requirement_missing`, `ordering_violation`, `invalid_transition`, `unknown_action`) и опциональная проверка аргументов.
+*   `tests/test_runner_async.py` — 6 тестов асинхронного runner'а: `api_error` не считается готовой строкой, старый CSV без `call_status`, компакция с сохранением успеха/последней ошибки, равномерный rate limiter и повтор ошибки при `resume=True`.
 
-Итого 51 тест (1 skip, если `output/abstract/combo_max` не сгенерирован).
+Итого **129 тестов** (1 skip, если `output/benchmark_variants/*` или `output/abstract/combo_max` не сгенерированы).
 
 ### 5.8. `validation/` (сквозная проверка)
 *   `validation/pipeline_validation.py` — драйвер полного пайплайна: уровни A/B/C, `--workers`, `--limit`, `--only`, `--reuse` (переоценка готовых артефактов), `--skip-optimal/determinism/batch`. Пишет `output/validation/{summary.csv,failures.json,summary.md}`.
@@ -228,7 +236,7 @@ output/benchmark/                          # base
 output/benchmark_variants/
     shuffled/...                       # тот же layout
     suboptimal/...
-    suboptimal_config_3_2_3_4/...      # 34 топологии × 27
+    suboptimal_config_3_2_3_4/...      # 35 топологий × 27
     summary.json          # combined: status_counts/failures/excluded_topologies по версиям
 ```
 
@@ -283,6 +291,105 @@ python3 benchmark_builder.py --shuffle off                        # канони
 `shuffle_status`, `shuffle_objects`, `shuffle_init_facts`, `shuffle_seconds`,
 `shuffle_error`; провал перемешивания делает задачу `failed` и не пропускает её
 в семантику.
+
+### 5.11. `step_evalutor/` (оценка LLM-планов)
+
+Слой оценки отделён от генератора: он не импортирует expander/маппер и работает
+с готовыми `semantic/<topology>/<config>/{domain.pddl,problem.pddl,gold_plan.txt}`.
+
+*   **`metric_evalutor.py`** — независимый ADL-симулятор `PDDLStateSimulatorAdvanced`
+    и метрики. Понимает `:strips`, `:typing`, `:adl`-фрагменты (`and`/`or`/`not`/
+    `imply`/`forall`/`exists`/`when`), иерархию типов (объект виден через все
+    супертипы), `when`/`forall`-эффекты (сброс producer-consumer). Публичные
+    точки входа: `calculate_metrics(plan, gold_plan_len, metadata=..., validate_arguments=...)`
+    и `evaluate_plan(domain_pddl, problem_pddl, plan, gold_plan_len, ...)`.
+*   **`prompts.py`** — `PROMPT_TEMPLATE_NEW` (few-shot из приложения Corrêa,
+    Pereira & Seipp, NeurIPS 2025) с примерами Gripper и Logistics и требованием
+    вернуть план в тегах `<plan>...</plan>`; `PROMPT_TEMPLATE_BASIC` — минимальный
+    вариант только с domain/problem. `build_prompt` подставляет PDDL одним
+    regex-проходом, поэтому фигурные скобки внутри PDDL не ломают шаблон.
+*   **`utils/tasks.py`** — `load_task`, `discover_variant_tasks`,
+    `discover_variant_topologies`, `selected_tasks`, `build_gold_check_cases`.
+    Задача ищется в `<variants_root>/<variant>/semantic/<topology>/<config>/`;
+    `gold_steps` считается парсером плана, а `mapping.json` передаётся оценщику
+    как необязательные metadata для классификации forced-ошибок.
+*   **`utils/llm_client.py`** — `get_llm_response` / `get_llm_response_async`,
+    `usage_to_dict`. Параметры модели берутся из `MODEL_PARAMS` ноутбука
+    (`temperature`, `top_p`, `reasoning`), в `extra_body` всегда добавляется
+    `usage={"include": True}`, чтобы OpenRouter вернул стоимость. Ретраи в
+    клиенте отключены (`max_retries=0`): ошибка фиксируется в CSV и повторяется
+    следующим `resume`-прогоном.
+*   **`utils/rate_limit.py`** — `AsyncRateLimiter`: один процессный лимитер
+    равномерно разносит вызовы (`15`/мин → интервал 4 с), а не отправляет их
+    пачками.
+*   **`utils/runner.py`** — асинхронный цикл оценки `run_evaluation_async`
+    (синхронный фасад `run_evaluation` запрещён внутри работающего event loop).
+    Схема: очередь задач → `MAX_CONCURRENCY` воркеров → очередь результатов →
+    один writer-корутин, который последовательно дописывает CSV (без гонок за
+    файл). Модели перемежаются в очереди, чтобы один медленный провайдер не занял
+    все слоты. Оценка плана CPU-bound и выносится в `asyncio.to_thread`.
+    Поддерживает `resume`, `dry_run`, `backfill_forced`, `model_params`,
+    `max_tokens`, `request_timeout`, `max_calls_per_minute`, `max_concurrency`.
+*   **`utils/reports.py`** — `failure_report` (первое упавшее действие и ложные
+    предусловия для strict/forced) и `validate_gold_plans` (gold обязан давать
+    все метрики `1.0` и `ForcedSteps = 0`).
+*   **`utils/pricing.py`** — `fetch_openrouter_pricing`, `dataset_totals`,
+    `estimate_full_run`: оценка полного прогона по средней стоимости вызова
+    (`naive_*`), по токенам на шаг gold-плана (`scaled_*`) и по фактической
+    стоимости смоука (`actual_full_*`).
+*   **`diagnose_llm_results.py`** — CLI-диагностика: находит первое расхождение
+    с gold-планом, ложные precondition-атомы и gold-действия с теми же
+    аргументами, которые были бы применимы в этом состоянии.
+
+Асинхронный runner:
+
+*   ключ строки — `(model, variant, topology_id, config)`, один вызов на ключ;
+*   строки с `call_status = "api_error"` не считаются готовыми и повторяются при
+  `RESUME = True`; старые CSV без `call_status` интерпретируются по `api_error`;
+*   `_ensure_csv_schema` добавляет новые колонки (включая forced-метрики) в
+  старый CSV, `_compact_results` оставляет последнюю успешную строку на кейс, а
+  если успеха ещё нет — последнюю неуспешную, `_backfill_forced_metrics`
+  пересчитывает forced-метрики по сохранённым `raw_response_path` без повторного
+  вызова модели;
+*   сырые ответы пишутся в `output/<run>/raw/<safe_model>/<variant>__<topology>__<config>.txt`;
+*   `summary.json` содержит scope, модели, варианты, число вызовов, ошибки,
+  elapsed и средние метрики `by_model`.
+
+Схема результата (`RESULT_COLUMNS`): строгие метрики
+(`Executability`, `Completeness`, `Optimality`, `LengthRatio`, `GoalReached`,
+`FailedAtStep/Action/Preconditions/Error`), forced-метрики
+(`forced_valid_steps`, `ForcedExecutability`, `ForcedCompleteness`,
+`ForcedOptimality`, `ForcedSteps`, `ForcedGoalReached`,
+`ForcedFailedAtStep/Action/Preconditions/Error`, `ForcedErrorCategory/Severity`,
+`ForcedErrorCounts`), API-поля (`call_status`, `api_error`, токены, reasoning/
+cache-токены, `api_cost_usd`, `latency_sec`, `request_id`) и пути к артефактам.
+
+Строгие и forced-метрики считаются **двумя независимыми прогонами одного плана
+из начального состояния**:
+
+*   strict останавливается на первом действии с ложными предусловиями, поэтому
+  `Executability` — доля непрерывного валидного префикса, а не «доля верных
+  действий»;
+*   forced продолжает выполнение после **некритичных** ошибок, применяя
+  объявленные эффекты действия. Критичные ошибки по-прежнему прерывают прогон.
+
+Классификация ошибок (`_classify_precondition_failure`):
+
+| Категория | Severity | Смысл |
+|---|---|---|
+| `mode_variant_mismatch` | non-critical | выбрано базовое действие вместо клона или другой клон; sibling-действие с тем же эффектом применимо в этом состоянии |
+| `mode_argument_mismatch` | non-critical | статический факт отличается только mode/channel-аргументом |
+| `static_requirement_missing` | non-critical | не хватает статического унарного requirement-флага |
+| `ordering_violation` | critical | не выполнено динамическое предусловие: порядок шагов/предшественник/стадия |
+| `invalid_transition` | critical | переход не объясняется ни mode-вариантом, ни статическим требованием |
+| `parse_error`, `unknown_action`, `arg_count_mismatch`, `unknown_object`, `type_mismatch` | critical | структурная ошибка шага (тип/объект проверяются только при `validate_arguments=True`) |
+
+`mapping.json` (или явный `metadata` с `transition_predicates`,
+`requirement_predicates`, `completion_predicates`, `clone_groups`) уточняет
+классификацию: какие предикаты считать переходными/статическими требованиями и
+какие действия — клонами. От этого зависит severity и, значит, какие ошибки
+forced-прогон прощает; strict-метрики от metadata не зависят. `validate_arguments`
+по умолчанию выключен, чтобы сохранить историческое поведение строгих метрик.
 
 ---
 
@@ -400,7 +507,7 @@ python3 benchmark_builder.py --shuffle off                        # канони
 
 ### 7.2. Сборка финального датасета (2026-11-14)
 
-Прогон: `python3 benchmark_builder.py --workers 4 --verify-planner sample` (то же из ячейки 18 `main.ipynb`), `seed=42`, `pack=finance_banking_v1@1.0.0`, `planner_timeout=300`.
+Прогон: `python3 benchmark_builder.py --workers 4 --verify-planner sample` (то же из ячейки 18 `main.ipynb`), `seed=42`, `pack=finance_banking_v1@1.0.0` (исторический прогон; актуальная версия пака — `2.0.0`), `planner_timeout=300`.
 
 Артефакты: `output/benchmark/{abstract,semantic,manifest.csv,summary.json}`, 145 MB.
 
@@ -410,7 +517,7 @@ python3 benchmark_builder.py --shuffle off                        # канони
 *   **Длины планов**: `steps_abstract = steps_semantic` для каждой задачи, диапазон 6–340 шагов (совпадает с исходными `gold_plan.txt`); `inconsistent_plan_lengths` и `inconsistent_semantic_plan_lengths` пусты.
 *   **Распределение по семействам** (исторический прогон; после замены `graph_d3_b4` → `graph_d3_b4_cross_sync_high` актуальные числа — linear 108, bottleneck 216, chain 216, mesh 108, graph 81, graph_sync 135, producer_consumer 27, cycles 54; сумма по-прежнему 945).
 *   **Независимая перерешка (`--verify-planner sample`)**: 70 задач (2 конфигурации × 35 топологий), `planner_success = True`, длина плана планировщика совпадает с `steps_semantic`; таймаутов и fallback-запусков в финальном прогоне нет.
-*   **Тесты**: `python3 -m unittest discover -s tests -v` — 17 тестов OK (1 skip без `output/abstract/combo_max`).
+*   **Тесты**: `python3 -m unittest discover -s tests -v` — на момент прогона 17 тестов OK; актуальный набор — 129 тестов, 1 skip без готовых артефактов.
 
 Датасет готов к прогону LLM-моделей.
 
@@ -466,6 +573,65 @@ python3 benchmark_builder.py --shuffle off                        # канони
 *   **`producer_consumer`**: `producer_consumer_b5_cycles3` тоже не идёт в общий A* — структурный решатель строит план по main-DAG и доказывает его оптимальность (см. 6.3), поэтому `--planner-timeout 0` для этой топологии больше не приводит к зависанию. В `expander_result.json` к тем же полям добавляются `main_steps` и `worker_steps`.
 *   **Досборка `graph_d3_b4`**: историческая ячейка `main.ipynb` (копирование `problem.pddl` из `suboptimal`, проверка SHA-256, `planner_timeout=0`, запись в `output/benchmark_variants/recovered/...`). После замены топологии она не нужна: `graph_d3_b4_cross_sync_high` имеет валидные исходники во всех версиях.
 *   **Пост-экспансионное перемешивание (2026-11-21)**: раньше `planbench_data_suboptimal*` приходили с перемешанными `:objects`/`:init`, но экспандер дописывал `transition_mode` и `ext_pred_*` сплошным блоком в конец `:init` (22 + 8 фактов на примере `bottleneck_low_20_b5/a15_t07_p08`). Теперь для `shuffled`, `suboptimal` и `suboptimal_config_3_2_3_4` включён флаг `shuffle`: фаза 1b перемешивает весь `:objects` и весь `:init` после экспансии. Проверено на копии инстанса: первый `transition_mode` оказался на позиции 6 из 277, после него остались `next_task`/`task_in_phase`/`depends_on`; структурная сигнатура и семантический маппинг не изменились, повторный запуск дал `shuffle_status = cached`.
+
+### 7.5. Финальный смоук LLM (2026-11-28)
+
+Ноутбук: `models_evalute.ipynb`. Каталог результатов: `output/final_progon/`
+(`smoke_results.csv`, `smoke_summary.json`, `raw/<model>/...`,
+`full_run_estimate.csv`).
+
+**Дизайн смоука.** `RUN_SCOPE = "smoke"`, `VARIANTS = [suboptimal (shortcut),
+suboptimal_config_3_2_3_4 (detour)]`, конфигурация `a05_t03_p04`, по четыре
+топологии на вариант: `bottleneck_low_20_b5`, `cycles_b20_battery_low`,
+`producer_consumer_b5_cycles3`, `graph_d5_b4_long_range_low`. Итого
+6 моделей × 2 варианта × 4 задачи = **48 вызовов**, `0` API-ошибок.
+
+**Модели и параметры финального смоука** (`MODELS`, `MODEL_PARAMS`):
+
+| Модель | temperature | top_p | reasoning | max_tokens |
+|---|---|---|---|---|
+| `openai/gpt-6.1-sol` | default | default | `{"effort": "medium"}` | `None` |
+| `openai/gpt-6-luna` | default | default | `{"effort": "medium"}` | `None` |
+| `meta/muse-ember` | default | default | `{"effort": "medium"}` | `None` |
+| `z-ai/glm-5.3-flash` | `1.0` | `0.95` | `{"effort": "low"}` (у Z.ai доступны low/high/max) | `None` |
+| `deepseek/deepseek-v4.1-flash-1017` | `1.0` | `0.95` | `{"effort": "medium"}` | `None` |
+| `nvidia/nemotron-3.5-lightning` | `1.0` | `0.95` | `{"effort": "medium"}` | `None` |
+
+Общие параметры: `REQUEST_TIMEOUT = 900` с, `MAX_CALLS_PER_MINUTE = 15`,
+`MAX_CONCURRENCY = 25`, `MAX_TOKENS = None`, `RESUME = True`,
+`VALIDATE_ARGUMENTS = False`, `DRY_RUN = False`, клиент OpenRouter с
+`max_retries = 0`; промпт — `PROMPT_TEMPLATE_NEW` (few-shot Gripper + Logistics,
+ответ в `<plan>...</plan>`).
+
+**Результаты смоука** (средние по 8 задачам на модель):
+
+| Модель | Executability | ForcedExecutability | ForcedCompleteness | ForcedOptimality | ForcedSteps | Оценка полного прогона, $ |
+|---|---:|---:|---:|---:|---:|---:|
+| `openai/gpt-6.1-sol` | 1.0000 | 1.0000 | 1.0000 | 1.0000 | 0.00 | 165.11 |
+| `meta/muse-ember` | 0.4070 | 1.0000 | 0.7500 | 0.6682 | 2.63 | 16.54 |
+| `deepseek/deepseek-v4.1-flash-1017` | 0.2398 | 0.9659 | 0.7500 | 0.6588 | 11.00 | 20.76 |
+| `z-ai/glm-5.3-flash` | 0.3209 | 0.6581 | 0.6250 | 0.5868 | 3.63 | 63.06 |
+| `openai/gpt-6-luna` | 0.3023 | 0.6332 | 0.3750 | 0.2867 | 8.25 | 9.76 |
+| `nvidia/nemotron-3.5-lightning` | 0.0580 | 0.1205 | 0.0000 | 0.0000 | 0.13 | 9.54 |
+
+Главный вывод смоука: strict-метрика почти у всех моделей низкая из-за одной
+неверной action-схемы в начале плана, а forced-метрика показывает, что
+muse-ember и deepseek в основном выбирают правильный маршрут и ошибаются только
+в mode/clone-обёртке. `gpt-6.1-sol` решает все 8 задач идеально.
+
+**Полный прогон.** Запланирован на две версии (`suboptimal` +
+`suboptimal_config_3_2_3_4`), все 945 задач каждой версии:
+**1 890 задач на модель**, `1 890 × 6 = 11 340` вызовов. По фактической
+стоимости смоука (`actual_full_cost_usd`) суммарная оценка — около **$285**
+(диапазон оценок `naive`/`scaled`: ~$312 / ~$246). Для всех задач используются
+gold-планы и `problem.pddl` **того же варианта**: в `suboptimal`/`detour` другие
+длины и узлы `*_rework`/`*_alternate`, сравнивать с `base` нельзя.
+
+В текущем рабочем списке `MODELS` ноутбука после смоука оставлены **5 моделей**:
+`z-ai/glm-5.3-flash` исключён (параметры и результаты сохранены в истории).
+Тогда полный прогон — `1 890 × 5 = 9 450` вызовов и около **$222** по той же
+оценке. Если GLM вернуть в `MODELS`, действует вариант на 11 340 вызовов / ~$285.
+
 
 ---
 
@@ -548,7 +714,33 @@ python3 semantic_mapper.py \
         --planner-mode optimal --force                               # точечный срез
     ```
     После замены `graph_d3_b4` → `graph_d3_b4_cross_sync_high` все 35 топологий валидны во всех версиях; досборка `recovered/` больше не требуется. Ожидаемая матрица — 4 × 945 = 3 780 задач.
-*   Следующий этап — прогон LLM-моделей по 945 задачам: вход `semantic/<topology_id>/<config>/{domain.pddl,problem.pddl}` (банковская терминология), эталон — `gold_plan.txt`; сравнивать длину/валидность плана. Отчёт по датасету — `output/benchmark/summary.json` + `manifest.csv`.
+*   Финальный смоук LLM **выполнен** (см. 7.5): 6 моделей × 2 версии × 4 задачи,
+    48 вызовов, 0 API-ошибок. Следующий шаг — полный прогон по двум версиям
+    (`suboptimal` + `suboptimal_config_3_2_3_4`), 1 890 задач на модель:
+    ```python
+    # models_evalute.ipynb
+    RUN_SCOPE = "all"
+    VARIANTS = [
+        {"id": "suboptimal", "kind": "shortcut"},
+        {"id": "suboptimal_config_3_2_3_4", "kind": "detour"},
+    ]
+    MAX_CALLS_PER_MINUTE = 15   # 15 вызовов/мин, 4 с между вызовами
+    MAX_CONCURRENCY = 25
+    RESUME = True
+    ```
+    Результаты: `output/final_progon/full_results.csv` и `full_summary.json`,
+    сырые ответы — `output/final_progon/raw/<model>/`. Оценка стоимости полного
+    прогона (~$222 для текущих 5 моделей, ~$285 с возвращённым GLM) — в
+    `full_run_estimate.csv`.
+    Вход модели — `semantic/<topology_id>/<config>/{domain.pddl,problem.pddl}`
+    выбранной версии, эталон — `gold_plan.txt` **того же варианта**.
+*   Для интерпретации результатов использовать пару strict + forced: strict
+    (`Executability`/`Completeness`/`Optimality`) показывает исполняемость
+    плана как есть, forced — насколько модель поняла маршрут, если простить
+    неверный mode/clone-вариант и отсутствующий статический requirement.
+    `ForcedErrorCounts` даёт разбивку по категориям, `failure_report` — первые
+    упавшие действия и ложные предусловия.
+
 *   При добавлении новых архитектур проверять, что в них есть действие с единственным `next_task`; иначе `expand_actions` корректно пропустит расширение с предупреждением.
 *   Для новых тяжёлых топологий использовать `planner_timeout` (`0` — без лимита). В режиме `planner_mode='optimal'` greedy-fallback отключён: если оптимальный поиск не завершился, задача честно помечается ошибкой, а не получает неоптимальный план. Для доменов с аксиомами использовать `astar(cea())`, а не `seq-opt-lmcut`.
 *   Новые правила именования/лексику добавлять в пак, а не в код; после правки пака поднимать `version` и прогонять `tests/test_semantic_mapper.py`.

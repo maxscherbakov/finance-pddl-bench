@@ -27,6 +27,7 @@ from step_evalutor.prompts import build_prompt
 from step_evalutor.utils.llm_client import get_llm_response_async, usage_to_dict
 from step_evalutor.utils.rate_limit import AsyncRateLimiter
 from step_evalutor.utils.tasks import load_task
+from step_evalutor.utils.tasks_abstract import load_task as load_task_abstract
 
 __all__ = [
     "RESULT_COLUMNS",
@@ -318,6 +319,7 @@ def _backfill_forced_metrics(
     variants_root: Path,
     variants: list[dict[str, str]],
     validate_arguments: bool,
+    abstract: bool = False,
 ) -> int:
     """Re-evaluate saved raw answers to fill forced metrics for old rows."""
     if not enabled or not csv_path.is_file() or csv_path.stat().st_size == 0:
@@ -354,13 +356,22 @@ def _backfill_forced_metrics(
         topology_id = str(row.get("topology_id", ""))
         config = str(row.get("config", ""))
         try:
-            case = load_task(
-                repo_root=repo_root,
-                variants_root=variants_root,
-                variants=variants,
-                variant_id=variant_id,
-                task={"topology_id": topology_id, "config": config},
-            )
+            if abstract:
+                case = load_task_abstract(
+                    repo_root=repo_root,
+                    variants_root=variants_root,
+                    variants=variants,
+                    variant_id=variant_id,
+                    task={"topology_id": topology_id, "config": config},
+                )
+            else:
+                case = load_task(
+                    repo_root=repo_root,
+                    variants_root=variants_root,
+                    variants=variants,
+                    variant_id=variant_id,
+                    task={"topology_id": topology_id, "config": config},
+                )
             response_text = raw_path.read_text(encoding="utf-8")
             metrics = evaluate_plan(
                 case["domain_pddl"],
@@ -482,14 +493,24 @@ async def _process_job(
     max_tokens: int | None,
     request_timeout: float | None,
     rate_limiter: AsyncRateLimiter | None,
+    abstract: bool = False,
 ) -> dict[str, Any]:
-    case = load_task(
-        repo_root=repo_root,
-        variants_root=variants_root,
-        variants=variants,
-        variant_id=variant["id"],
-        task=task,
-    )
+    if abstract:
+        case = load_task_abstract(
+            repo_root=repo_root,
+            variants_root=variants_root,
+            variants=variants,
+            variant_id=variant["id"],
+            task=task,
+        )
+    else:
+        case = load_task(
+            repo_root=repo_root,
+            variants_root=variants_root,
+            variants=variants,
+            variant_id=variant["id"],
+            task=task,
+        )
     prompt = build_prompt(case["domain_pddl"], case["problem_pddl"])
     timestamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -596,6 +617,7 @@ async def run_evaluation_async(
     max_calls_per_minute: int = 15,
     max_concurrency: int = 25,
     request_timeout: float | None = None,
+    abstract: bool = False,
 ) -> pd.DataFrame:
     started_at = time.perf_counter()
     csv_path = results_csv
@@ -608,6 +630,7 @@ async def run_evaluation_async(
             variants_root=variants_root,
             variants=variants,
             validate_arguments=validate_arguments,
+            abstract=abstract,
         )
         _compact_results(csv_path)
     else:
@@ -767,6 +790,7 @@ async def run_evaluation_async(
                         max_tokens=max_tokens,
                         request_timeout=request_timeout,
                         rate_limiter=None if dry_run else rate_limiter,
+                        abstract=abstract,
                     )
                 except asyncio.CancelledError:
                     raise
