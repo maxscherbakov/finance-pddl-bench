@@ -14,8 +14,8 @@ authors:
 version: "0.1.0"
 date-released: "2026-12-09"
 license: "Apache-2.0"
-repository-code: "https://github.com/maxscherbakov/plan_benchmark_vkr"
-url: "https://github.com/maxscherbakov/plan_benchmark_vkr/tree/v0.1.0"
+repository-code: "https://github.com/maxscherbakov/finance-pddl-bench"
+url: "https://github.com/maxscherbakov/finance-pddl-bench/tree/v0.1.0"
 keywords:
   - PDDL
   - LLM

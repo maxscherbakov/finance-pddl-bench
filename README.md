@@ -8,7 +8,7 @@
 
 Актуальный релиз — **v0.1.0** (2026-12-09). В отчёте и в ссылках используйте тег, а не ветку `master`:
 
-- дерево релиза: <https://github.com/maxscherbakov/plan_benchmark_vkr/tree/v0.1.0>;
+- дерево релиза: <https://github.com/maxscherbakov/finance-pddl-bench/tree/v0.1.0>;
 - точный commit hash: `git rev-parse v0.1.0`.
 
 Тег фиксирует код, исходные данные `data/`, пак семантики `packs/` и агрегированные результаты `results/v0.1.0/`. Зависимости зафиксированы в `requirements.txt`, версия Fast Downward — ниже.
@@ -282,7 +282,7 @@ refactor(evaluator): move pipeline into step_evalutor/utils
 
 ```text
 Scherbakov, M. (2026). Финансовый PDDL-бенчмарк для оценки LLM-планировщиков (v0.1.0).
-https://github.com/maxscherbakov/plan_benchmark_vkr/tree/v0.1.0
+https://github.com/maxscherbakov/finance-pddl-bench/tree/v0.1.0
 ```
 
 После архивации релиза в Zenodo в `CITATION.cff` и этот раздел будет добавлен DOI; до этого момента цитируйте тег `v0.1.0`.
