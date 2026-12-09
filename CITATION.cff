@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "Если вы используете этот бенчмарк или его результаты, цитируйте релиз v0.1.0."
+title: "Финансовый PDDL-бенчмарк для оценки LLM-планировщиков"
+abstract: >-
+  Генератор синтетического PDDL-бенчмарка в банковской/финансовой предметной
+  области и пайплайн оценки LLM-планировщиков. Бенчмарк содержит 3 780 задач:
+  35 топологий PlanBench, 27 конфигураций процедурного усложнения и 4 версии
+  набора данных.
+type: software
+authors:
+  - family-names: Scherbakov
+    given-names: Maxim
+    alias: maxscherbakov
+version: "0.1.0"
+date-released: "2026-12-09"
+license: "Apache-2.0"
+repository-code: "https://github.com/maxscherbakov/plan_benchmark_vkr"
+url: "https://github.com/maxscherbakov/plan_benchmark_vkr/tree/v0.1.0"
+keywords:
+  - PDDL
+  - LLM
+  - automated planning
+  - benchmark
+  - Fast Downward
+  - OpenRouter

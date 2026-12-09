@@ -4,6 +4,15 @@
 
 Бенчмарк строится из 35 базовых топологий PlanBench. Для каждой топологии генерируется сетка `3 × 3 × 3 = 27` конфигураций процедурного усложнения, а вся матрица повторяется для четырёх версий набора данных. Итог: **35 × 27 × 4 = 3 780 задач**.
 
+## Версия
+
+Актуальный релиз — **v0.1.0** (2026-12-09). В отчёте и в ссылках используйте тег, а не ветку `master`:
+
+- дерево релиза: <https://github.com/maxscherbakov/plan_benchmark_vkr/tree/v0.1.0>;
+- точный commit hash: `git rev-parse v0.1.0`.
+
+Тег фиксирует код, исходные данные `data/`, пак семантики `packs/` и агрегированные результаты `results/v0.1.0/`. Зависимости зафиксированы в `requirements.txt`, версия Fast Downward — ниже.
+
 ## Что делает проект
 
 - **Процедурно усложняет PDDL-задачи**, сохраняя длину эталонного плана. Сложность добавляется по трём осям: действия-клоны (`add_actions`), полиморфные типы (`add_types`) и унарные предикаты (`add_predicates`).
@@ -40,17 +49,40 @@
 │   ├── diagnose_llm_results.py    # разбор первых ошибок в планах
 │   └── utils/                     # runner, задачи, OpenRouter-клиент, отчёты
 ├── step_result_analise/           # загрузка результатов и построение графиков
+├── results/
+│   └── v0.1.0/                    # агрегированные метрики прогона (без сырых ответов)
 ├── tests/                         # unit/integration-тесты (unittest)
 ├── context.md                     # подробное описание архитектуры и инвариантов
+├── CITATION.cff                   # метаданные цитирования (CFF)
+├── CHANGELOG.md                   # история версий
 └── step_generator/validation/README.md
 ```
 
 Исходные задачи лежат в `data/`. Каталоги `output*/`, `downward/`, `.venv/`, файл `.env` и `data/*/results/` в репозиторий не попадают: это результаты прогонов, внешний планировщик и локальные секреты.
 
+## Что публикуется
+
+В публичную версию входят:
+
+- генератор (`step_generator/`), верификатор и метрики (`step_generator/validation/`, `step_evalutor/metric_evalutor.py`), промпты (`step_evalutor/prompts.py`);
+- исходные PDDL-задачи и gold-планы (`data/`, около 20 МБ в git);
+- пак банковской семантики (`packs/finance_banking_v1.json`);
+- агрегированные результаты полного прогона (`results/v0.1.0/`): построчные метрики по задачам, сводка по моделям и оценка стоимости, **без сырых ответов моделей**;
+- ноутбуки, тесты и документация.
+
+Не публикуются: сырые ответы моделей и полные логи (`output/final_progon/raw/`), промежуточные деревья сборки (`output/benchmark*`), `.env` и собранный Fast Downward. Сырые ответы и логи предоставляются по запросу; их отсутствие не мешает пересобрать бенчмарк и проверить метрики по `results/v0.1.0/`.
+
 ## Требования
 
-- Python 3.10+ (рекомендуется 3.12+).
-- [Fast Downward](https://www.fast-downward.org/) в каталоге `downward/`.
+- **Python 3.12+** (проект проверен на Python 3.14.4; `numpy==2.5.5` требует минимум 3.12).
+- [Fast Downward](https://www.fast-downward.org/) в каталоге `downward/`. Проверенная версия — `release-24.06.0-45-gb01b32108`:
+
+  ```bash
+  git clone https://github.com/aibasel/downward.git downward
+  git -C downward checkout b01b32108
+  (cd downward && ./build.py)
+  ```
+
 - Исходные датасеты PlanBench уже лежат в `data/`:
 
 ```text
@@ -61,7 +93,7 @@ data/
 └── planbench_data_suboptimal_config_3_2_3_4/
 ```
 
-В git входят только PDDL-задачи и gold-планы. Каталоги `data/*/results/` с результатами прошлых LLM-прогонов исключены через `.gitignore`. Для запуска сборки нужны все четыре версии; для части тестов достаточно `data/planbench_data`.
+Из `data/` в git входят только PDDL-задачи и gold-планы; каталоги `data/*/results/` с результатами прошлых LLM-прогонов исключены через `.gitignore`. Для запуска сборки нужны все четыре версии; для части тестов достаточно `data/planbench_data`.
 
 ## Установка
 
@@ -74,7 +106,7 @@ cp .env.example .env
 # откройте .env и укажите OPENROUTER_API_KEY
 ```
 
-Для запуска ноутбуков установите Jupyter (например, `pip install jupyterlab`) или откройте их в VS Code.
+Все версии Python-зависимостей зафиксированы в `requirements.txt`. Для запуска ноутбуков установите Jupyter отдельно (например, `pip install "jupyterlab==4.6.7"`) или откройте их в VS Code.
 
 ## Сборка датасета
 
@@ -99,6 +131,8 @@ output/benchmark_variants/suboptimal_config_3_2_3_4/
 ```
 
 В каждом дереве лежат `abstract/` и `semantic/` версии задач, файлы `manifest.csv` и `summary.json`. У каждой semantic-задачи также есть `mapping.json` и `report.json`.
+
+Корректный полный прогон должен дать `status_counts.ok = 3780` в `output/benchmark_variants/summary.json` (945 задач на каждую из четырёх версий). Seed по умолчанию — `42`; он же записан в `summary.json`.
 
 Полезные опции:
 
@@ -181,7 +215,33 @@ OPENROUTER_API_KEY=...
 - `output/final_progon/results.csv` — полный semantic-прогон;
 - `output/final_progon/results_abst.csv` — abstract-смоук.
 
+Если каталога `output/` нет (например, после чистого клона), `step_result_analise` автоматически берёт те же файлы из `results/v0.1.0/`. Это позволяет воспроизвести таблицы и графики без повторного вызова LLM; для нового прогона положите свежие CSV в `output/final_progon/`.
+
 Он строит сводные таблицы и графики по моделям, семействам топологий, конфигурациям (`aXX_tYY_pZZ`), вариантам (`shortcut`/`detour`) и ошибкам. При включении `SAVE_FIGURES = True` графики сохраняются в `step_result_analise/figures/`.
+
+## Воспроизводимость
+
+| Компонент | Что зафиксировано |
+|---|---|
+| Код и данные | тег `v0.1.0`; ссылка для цитирования — `/tree/v0.1.0` |
+| Python-зависимости | точные версии в `requirements.txt` |
+| Python | 3.12+; проверено на 3.14.4 |
+| Fast Downward | `release-24.06.0-45-gb01b32108` (commit `b01b32108`) |
+| Генератор | seed `42`, сетка `35 × 27 × 4`, `planner_mode=optimal` |
+| Метрики | `results/v0.1.0/results.csv` (9 450 строк) и SHA-256 в `results/v0.1.0/SHA256SUMS` |
+
+Быстрая проверка после установки:
+
+```bash
+python -m unittest discover -s tests -v
+# ожидается: Ran 129 tests ... OK (skipped=2)
+
+python -m step_generator.benchmark_builder \
+    --variants all --workers 4 --planner-mode optimal --planner-timeout 0
+# ожидается: status_counts.ok = 3780 в output/benchmark_variants/summary.json
+```
+
+Ограничение: результаты LLM-прогона воспроизводятся не побитово. Модели в OpenRouter — внешние и обновляемые; в `results/v0.1.0/summary.json` и `results.csv` зафиксированы `actual_model`, дата и стоимость вызовов. При повторном прогоне метрики могут отличаться из-за версии модели на стороне провайдера.
 
 ## Тесты
 
@@ -211,3 +271,18 @@ refactor(evaluator): move pipeline into step_evalutor/utils
 
 - `context.md` — подробное описание архитектуры, инвариантов и решений.
 - `step_generator/validation/README.md` — устройство и запуск проверок.
+
+## Лицензия
+
+Код и материалы репозитория распространяются по [Apache License 2.0](LICENSE), если для отдельного файла или набора данных не указано иное. Исходные PDDL-задачи происходят из PlanBench и сохраняют условия их исходной публикации.
+
+## Цитирование
+
+Метаданные для GitHub и Zenodo лежат в `CITATION.cff`. Ссылка на релиз:
+
+```text
+Scherbakov, M. (2026). Финансовый PDDL-бенчмарк для оценки LLM-планировщиков (v0.1.0).
+https://github.com/maxscherbakov/plan_benchmark_vkr/tree/v0.1.0
+```
+
+После архивации релиза в Zenodo в `CITATION.cff` и этот раздел будет добавлен DOI; до этого момента цитируйте тег `v0.1.0`.

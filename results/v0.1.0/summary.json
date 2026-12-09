@@ -1,0 +1,93 @@
+{
+  "generated_at": "2026-12-06T19:55:27Z",
+  "scope": "all",
+  "models": [
+    "nvidia/nemotron-3.5-lightning",
+    "openai/gpt-6-luna",
+    "meta/muse-ember",
+    "deepseek/deepseek-v4.1-flash-1017",
+    "openai/gpt-6.1-sol"
+  ],
+  "variants": [
+    "suboptimal",
+    "suboptimal_config_3_2_3_4"
+  ],
+  "tasks_per_variant": {
+    "suboptimal": 945,
+    "suboptimal_config_3_2_3_4": 945
+  },
+  "total_tasks": 1890,
+  "total_calls": 9450,
+  "pending_calls": 0,
+  "skipped_calls": 9450,
+  "new_rows": 0,
+  "backfilled_rows": 0,
+  "failed_api_calls": 0,
+  "failed_job_errors": 0,
+  "max_calls_per_minute": 15,
+  "max_concurrency": 25,
+  "elapsed_sec": 1.571,
+  "results_csv": "output/final_progon/results.csv",
+  "by_model": {
+    "deepseek/deepseek-v4.1-flash-1017": {
+      "input_tokens": 23761.7698,
+      "output_tokens": 26756.0386,
+      "total_tokens": 50517.8085,
+      "Executability": 0.6118,
+      "Completeness": 0.4995,
+      "Optimality": 0.4871,
+      "ForcedExecutability": 0.8896,
+      "ForcedCompleteness": 0.8206,
+      "ForcedOptimality": 0.7914,
+      "ForcedSteps": 4.0069
+    },
+    "meta/muse-ember": {
+      "input_tokens": 19725.6476,
+      "output_tokens": 10434.1053,
+      "total_tokens": 30159.7529,
+      "Executability": 0.7187,
+      "Completeness": 0.6254,
+      "Optimality": 0.6088,
+      "ForcedExecutability": 0.8993,
+      "ForcedCompleteness": 0.8429,
+      "ForcedOptimality": 0.8152,
+      "ForcedSteps": 1.5698
+    },
+    "nvidia/nemotron-3.5-lightning": {
+      "input_tokens": 22686.3677,
+      "output_tokens": 25223.8079,
+      "total_tokens": 47910.1757,
+      "Executability": 0.1321,
+      "Completeness": 0.0339,
+      "Optimality": 0.0337,
+      "ForcedExecutability": 0.1982,
+      "ForcedCompleteness": 0.063,
+      "ForcedOptimality": 0.0628,
+      "ForcedSteps": 0.7709
+    },
+    "openai/gpt-6-luna": {
+      "input_tokens": 19706.2333,
+      "output_tokens": 5463.5635,
+      "total_tokens": 25169.7968,
+      "Executability": 0.3219,
+      "Completeness": 0.2349,
+      "Optimality": 0.2288,
+      "ForcedExecutability": 0.4854,
+      "ForcedCompleteness": 0.4032,
+      "ForcedOptimality": 0.3874,
+      "ForcedSteps": 2.2942
+    },
+    "openai/gpt-6.1-sol": {
+      "input_tokens": 19708.3667,
+      "output_tokens": 4067.6106,
+      "total_tokens": 23775.9772,
+      "Executability": 0.9912,
+      "Completeness": 0.9825,
+      "Optimality": 0.9798,
+      "ForcedExecutability": 0.9945,
+      "ForcedCompleteness": 0.9899,
+      "ForcedOptimality": 0.9871,
+      "ForcedSteps": 0.0085
+    }
+  }
+}

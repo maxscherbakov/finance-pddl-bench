@@ -1,9 +1,12 @@
 # Core data processing and plotting
-numpy
-pandas
-matplotlib
-seaborn
+numpy==2.5.5
+pandas==3.1.1
+matplotlib==3.11.2
+seaborn==0.13.2
 
 # LLM evaluation
-openai
-python-dotenv
+openai==3.55.1
+python-dotenv==1.2.4
+
+# Optional notebook frontend (not needed for CLI runs):
+# jupyterlab==4.6.7

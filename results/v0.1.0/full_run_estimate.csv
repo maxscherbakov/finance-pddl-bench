@@ -1,0 +1,6 @@
+model,calls,smoke_input_tokens,smoke_output_tokens,mean_input_tokens,mean_output_tokens,input_tokens_per_step,output_tokens_per_step,naive_full_input_tokens,naive_full_output_tokens,scaled_full_input_tokens,scaled_full_output_tokens,price_source,smoke_cost_usd,naive_full_cost_usd,scaled_full_cost_usd,actual_smoke_cost_usd,actual_full_cost_usd
+deepseek/deepseek-v4.1-flash-1017,1865,44136261,49625164,23665.6,26608.7,162.325,182.512,44727899,50290380,44984732,50579153,openrouter,10.807758,10.95,11.02,31.146422,31.56
+meta/muse-ember,1871,36860317,19442691,19700.9,10391.6,134.704,71.052,37234633,19640131,37330299,19690592,openrouter,13.407377,13.54,13.58,13.139677,13.27
+nvidia/nemotron-3.5-lightning,1871,42440916,47196055,22683.5,25225.0,154.974,172.338,42871903,47675330,42947681,47759599,openrouter,10.097824,10.2,10.22,10.253441,10.36
+openai/gpt-6-luna,1873,36881931,10262275,19691.4,5479.1,134.576,37.445,37216684,10355418,37294810,10377157,openrouter,8.819331,8.9,8.92,9.055147,9.14
+openai/gpt-6.1-sol,1863,36665374,7561802,19680.8,4058.9,134.508,27.741,37196756,7671393,37275905,7687716,openrouter,148.948768,151.11,151.43,153.092982,155.31

@@ -15,8 +15,23 @@ import numpy as np
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-RESULTS_CSV = PROJECT_ROOT / "output" / "final_progon" / "results.csv"
-ABST_CSV = PROJECT_ROOT / "output" / "final_progon" / "results_abst.csv"
+_RESULTS_DIRS = (
+    PROJECT_ROOT / "output" / "final_progon",
+    PROJECT_ROOT / "results" / "v0.1.0",
+)
+
+
+def _results_path(name: str) -> Path:
+    """Return fresh run output when present, otherwise the published v0.1.0 copy."""
+    for directory in _RESULTS_DIRS:
+        candidate = directory / name
+        if candidate.exists():
+            return candidate
+    return _RESULTS_DIRS[0] / name
+
+
+RESULTS_CSV = _results_path("results.csv")
+ABST_CSV = _results_path("results_abst.csv")
 
 # ---------------------------------------------------------------------------
 # Справочники
