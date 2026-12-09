@@ -21,6 +21,7 @@
 ├── models_evalute.ipynb           # прогон LLM через OpenRouter
 ├── result_analise.ipynb           # анализ результатов и графики
 ├── pddl_parser.py                 # PDDL -> AST и обратная сериализация
+├── data/                          # четыре версии исходного PlanBench
 ├── packs/
 │   └── finance_banking_v1.json    # словари и правила банковской семантики
 ├── step_generator/
@@ -44,13 +45,13 @@
 └── step_generator/validation/README.md
 ```
 
-Каталоги `data/`, `output*/`, `downward/`, `.venv/` и файл `.env` в репозиторий не попадают. Это исходные данные, результаты прогонов, внешний планировщик и локальные секреты.
+Исходные задачи лежат в `data/`. Каталоги `output*/`, `downward/`, `.venv/`, файл `.env` и `data/*/results/` в репозиторий не попадают: это результаты прогонов, внешний планировщик и локальные секреты.
 
 ## Требования
 
 - Python 3.10+ (рекомендуется 3.12+).
 - [Fast Downward](https://www.fast-downward.org/) в каталоге `downward/`.
-- Исходные датасеты PlanBench в `data/`:
+- Исходные датасеты PlanBench уже лежат в `data/`:
 
 ```text
 data/
@@ -60,7 +61,7 @@ data/
 └── planbench_data_suboptimal_config_3_2_3_4/
 ```
 
-Эти каталоги не хранятся в git из-за размера. Для запуска сборки нужны все четыре версии; для части тестов достаточно `data/planbench_data`.
+В git входят только PDDL-задачи и gold-планы. Каталоги `data/*/results/` с результатами прошлых LLM-прогонов исключены через `.gitignore`. Для запуска сборки нужны все четыре версии; для части тестов достаточно `data/planbench_data`.
 
 ## Установка
 

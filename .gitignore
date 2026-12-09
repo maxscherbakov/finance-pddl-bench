@@ -13,7 +13,7 @@ __pycache__/
 !.env.example
 
 # Generated data and experiment results
-data/
+data/**/results/
 output/
 output_*/
 output.sas
