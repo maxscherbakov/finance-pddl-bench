@@ -1,0 +1,9 @@
+# Core data processing and plotting
+numpy
+pandas
+matplotlib
+seaborn
+
+# LLM evaluation
+openai
+python-dotenv

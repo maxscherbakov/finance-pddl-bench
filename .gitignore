@@ -1,17 +1,31 @@
-.venv
-thematic-domains-pddl-main
-metric
-data
-output*
-output_old
-output_2
-spec
-metrics
-downward
-__pycache__
+# Virtual environments and Python caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Generated data and experiment results
+data/
+output/
+output_*/
 output.sas
-.env
-test_models.ipynb
-.env
+
+# External planner and source datasets
+downward/
+thematic-domains-pddl-main/
+metric/
+metrics/
+spec/
+
+# Local working notes and scratch notebooks
 solution.md
+test_models.ipynb
 test_models_no_git.ipynb

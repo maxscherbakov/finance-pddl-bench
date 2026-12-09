@@ -1,17 +1,17 @@
 # Pipeline validation
 
 Runs the full `expander -> semantic mapper -> Fast Downward` pipeline over
-`data/planbench_data` and writes the artifacts required by
-`spec/changes/full_pipeline_validation.md`.
+`data/planbench_data` and writes the artifacts of the end-to-end validation
+harness (P0–P5).
 
 ## Usage
 
 ```bash
 # full matrix: level A (all instances), boundary configs, heavy cases
-python3 validation/pipeline_validation.py --level all --workers 6
+python -m step_generator.validation.pipeline_validation --level all --workers 6
 
 # quick smoke run
-python3 validation/pipeline_validation.py --level A --limit 3 --workers 4 \
+python -m step_generator.validation.pipeline_validation --level A --limit 3 --workers 4 \
     --skip-optimal --skip-determinism --skip-batch
 ```
 
@@ -49,7 +49,7 @@ output/validation/
   `downward_utils.run_fast_downward` covers topologies where LAMA-first
   exceeds the 300 s budget).
 * **P1** — V1–V6 and `_lint` from `semantic_validate`.
-* **P2** — `validation/semantic_checks.py`: round-trip, embedded
+* **P2** — `step_generator/validation/semantic_checks.py`: round-trip, embedded
   stage/business-profile/step-verb worker attributes, chain and plan order,
   clone/channel pairing. Names carry no numeric `case_k`/`step_n`: a branch is
   identified by its business profile (`case_retail_branch`, ...) and a step by
@@ -75,8 +75,9 @@ corrupt `()` file.
 
 ## Plan plausibility
 
-`validation/plan_plausibility.py` answers a question the rename-only checks do
-not: does the *executed* plan still read like a business process? It discovers
+`step_generator/validation/plan_plausibility.py` answers a question the
+rename-only checks do not: does the *executed* plan still read like a business
+process? It discovers
 every `mapping.json` under a root and, for each plan edge, checks that the
 target does not move to an earlier stage and — inside one chain — to an earlier
 step. A reset to step 0 (`open_case`) is the only allowed decrease; cross-chain
@@ -85,14 +86,15 @@ leaked `unknown_*` names and abstract/semantic plan-length mismatches.
 
 ```bash
 # the 945-task base dataset
-python3 validation/plan_plausibility.py --root output/benchmark --workers 8
+python -m step_generator.validation.plan_plausibility \
+    --root output/benchmark --workers 8
 
 # a built dataset variant (34 x 27 for detours, 35 x 27 otherwise)
-python3 validation/plan_plausibility.py \
+python -m step_generator.validation.plan_plausibility \
     --root output/benchmark_variants/suboptimal --workers 8
 
 # a validation/probe tree (abstract/ and semantic/ siblings are auto-detected)
-python3 validation/plan_plausibility.py \
+python -m step_generator.validation.plan_plausibility \
     --root /tmp/opencode/probe_out/planbench_data_suboptimal --workers 8
 ```
 
@@ -102,7 +104,7 @@ instance), `summary.json` (totals, failures, per-topology counts) and
 
 ## Shuffled presentation order
 
-`shuffler.py` permutes the presentation order of an **already expanded**
+`step_generator/shuffler.py` permutes the presentation order of an **already expanded**
 instance (`:objects`, `:init`, optionally `:predicates`/`:action`), verifies
 that the structure is unchanged, and checks that the semantic mapping is
 identical before and after the shuffle. See the module docstring and
@@ -110,14 +112,14 @@ identical before and after the shuffle. See the module docstring and
 
 ## Optimal gold-plan regeneration
 
-`benchmark_builder.py` generates gold plans with an optimal planner by default
+`step_generator/benchmark_builder.py` generates gold plans with an optimal planner by default
 (`--planner-mode optimal`): `seq-opt-lmcut`, falling back to the admissible
 `astar(cea())` when ADL preconditions compile to axioms. With
 `--planner-timeout 0` the subprocess timeout is disabled, which is the intended
 mode for the overnight rebuild:
 
 ```bash
-python3 benchmark_builder.py --workers 4 \
+python -m step_generator.benchmark_builder --workers 4 \
     --planner-mode optimal --planner-timeout 0 --force --verify-planner none
 ```
 
